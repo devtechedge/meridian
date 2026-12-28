@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   BOT_CALLSIGNS_BRINE,
   BOT_CALLSIGNS_HELIO,
@@ -264,7 +263,14 @@ export class GameEngine {
   private actorsGroup = new THREE.Group();
   private dynamicGroup = new THREE.Group();
   private sunLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private envKey = '';
+  private waterNormalTex: THREE.CanvasTexture | null = null;
+  private dustPoints: THREE.Points | null = null;
+  private dustBaseY: Float32Array | null = null;
+  private dustPhase = 0;
   private emergencyLights: Array<{ light: THREE.PointLight; baseIntensity: number; phase: number }> = [];
   private orbitalRing: THREE.Group | null = null;
   private flagVisuals: Array<{ id: 'A' | 'B' | 'C'; group: THREE.Group; ringMat: THREE.MeshBasicMaterial; beamMat: THREE.MeshBasicMaterial }> = [];
@@ -443,7 +449,7 @@ export class GameEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(this.computePixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && settings.graphicsQuality !== 'low';
@@ -459,17 +465,14 @@ export class GameEngine {
     this.camera = new THREE.PerspectiveCamera(settings.baseFov, width / height, 0.08, 360);
     this.scene.add(this.camera);
 
-    // Procedural RoomEnvironment reflections for PBR metals/optics
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    this.textures = new TextureFactory(this.renderer.capabilities.getMaxAnisotropy());
 
-    // Lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0x8ab4d8, 0x3b3530, 1.0);
+    // Three-point atmospheric lighting rig
+    this.hemiLight = new THREE.HemisphereLight(0x7daee0, 0x352f29, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffd7a8, 2.2);
-    this.sunLight.position.set(28, 42, 22);
+    this.sunLight = new THREE.DirectionalLight(0xffcf94, 2.65);
+    this.sunLight.position.set(34, 28, 18);
     this.sunLight.castShadow = !this.isSoftwareGl && settings.graphicsQuality !== 'low';
     const shadowSize = settings.graphicsQuality === 'ultra' ? 2048 : 1024;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
@@ -480,10 +483,14 @@ export class GameEngine {
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 140;
     this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
 
-    this.textures = new TextureFactory(this.renderer.capabilities.getMaxAnisotropy());
+    // Cool slate/cyan rim light opposing the sun for crisp silhouette separation
+    this.rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.72);
+    this.rimLight.position.set(-32, 18, -24);
+    this.scene.add(this.rimLight);
+
     const maxP = settings.graphicsQuality === 'low' ? 60 : settings.graphicsQuality === 'ultra' ? 180 : 120;
     this.particles = new ParticlePool(this.scene, maxP);
 
@@ -904,6 +911,29 @@ export class GameEngine {
     this.interactMarkers = [];
     this.pingPos = null;
     this.orbitalRing = null;
+    this.waterNormalTex = null;
+    this.dustPoints = null;
+    this.dustBaseY = null;
+  }
+
+  private refreshEnvironment(mapDef: MapDefinition): void {
+    const key = `${mapDef.skyTopHex}|${mapDef.skyHorizonHex}|${mapDef.sunHex}|${mapDef.hemiGroundHex}`;
+    if (key === this.envKey && this.envRT) return;
+    this.envKey = key;
+    if (this.envRT) {
+      this.envRT.dispose();
+      this.envRT = null;
+    }
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = this.textures.createSkyEnvironmentScene(
+      mapDef.skyTopHex,
+      mapDef.skyHorizonHex,
+      mapDef.sunHex,
+      mapDef.hemiGroundHex
+    );
+    this.envRT = pmrem.fromScene(envScene, 0.04);
+    this.scene.environment = this.envRT.texture;
+    pmrem.dispose();
   }
 
   private removeViewmodel(): void {
@@ -934,11 +964,18 @@ export class GameEngine {
 
     this.hemiLight.color.set(mapDef.hemiSkyHex);
     this.hemiLight.groundColor.set(mapDef.hemiGroundHex);
-    this.hemiLight.intensity = mapDef.hemiIntensity;
+    this.hemiLight.intensity = mapDef.hemiIntensity + 0.24;
 
     this.sunLight.color.set(mapDef.sunHex);
     this.sunLight.intensity = mapDef.sunIntensity;
     this.sunLight.position.set(mapDef.sunPos.x, mapDef.sunPos.y, mapDef.sunPos.z);
+
+    // Position cool atmospheric rim light opposite sun direction
+    this.rimLight.color.set(mapDef.hemiSkyHex);
+    this.rimLight.intensity = mapDef.id === 'relay' ? 0.92 : 0.72;
+    this.rimLight.position.set(-mapDef.sunPos.x * 0.95, 18, -mapDef.sunPos.z * 0.95);
+
+    this.refreshEnvironment(mapDef);
 
     // Sky dome + broken orbital ring
     const sky = this.textures.createSkyDome(mapDef.skyTopHex, mapDef.skyHorizonHex);
@@ -969,50 +1006,109 @@ export class GameEngine {
     floor.receiveShadow = true;
     this.mapGroup.add(floor);
 
-    // Optional flooded drydock pit visual
+    // Optional flooded drydock pit with sunken basin depth & animated water ripple normals
     if (mapDef.hasWaterPit && mapDef.waterPitBounds) {
       const wb = mapDef.waterPitBounds;
-      const waterMat = new THREE.MeshStandardMaterial({
-        color: 0x16404d,
-        roughness: 0.14,
-        metalness: 0.45,
+      const basin = new THREE.Mesh(
+        new THREE.PlaneGeometry(wb.w, wb.d),
+        new THREE.MeshStandardMaterial({ color: 0x0a1c24, roughness: 0.9, metalness: 0.05 })
+      );
+      basin.rotation.x = -Math.PI / 2;
+      basin.position.set(wb.x, 0.008, wb.z);
+      this.mapGroup.add(basin);
+
+      this.waterNormalTex = this.textures.getWaterNormalTexture();
+      const waterMat = new THREE.MeshPhysicalMaterial({
+        color: 0x103b4a,
+        roughness: 0.09,
+        metalness: 0.38,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.08,
+        normalMap: this.waterNormalTex,
+        normalScale: new THREE.Vector2(0.55, 0.55),
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.78,
       });
       const water = new THREE.Mesh(new THREE.PlaneGeometry(wb.w, wb.d), waterMat);
       water.rotation.x = -Math.PI / 2;
-      water.position.set(wb.x, 0.025, wb.z);
+      water.position.set(wb.x, 0.032, wb.z);
+      water.receiveShadow = true;
       this.mapGroup.add(water);
     }
 
-    // Distant coastal/industrial skyline silhouettes with subtle window bands & beacon caps
-    const silhouetteMat = new THREE.MeshStandardMaterial({ color: 0x24303c, roughness: 0.88, metalness: 0.2 });
-    const winMat = new THREE.MeshBasicMaterial({ color: 0x3b5870, transparent: true, opacity: 0.42 });
-    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2;
-      const dist = 78 + (i % 3) * 14;
-      const h = 18 + (i % 4) * 9;
-      const w = 10 + (i % 3) * 6;
+    // Distant multi-tier industrial skyline silhouettes with cooling stacks, crane jibs & aviation beacons
+    const silhouetteMat = new THREE.MeshStandardMaterial({ color: 0x1f2b37, roughness: 0.86, metalness: 0.25 });
+    const stackMat = new THREE.MeshStandardMaterial({ color: 0x2c3844, roughness: 0.82, metalness: 0.35 });
+    const winMat = new THREE.MeshBasicMaterial({ color: 0x567f9c, transparent: true, opacity: 0.38 });
+    const warmWinMat = new THREE.MeshBasicMaterial({ color: 0xd99b52, transparent: true, opacity: 0.32 });
+    const redBeaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const amberBeaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2;
+      const dist = 76 + (i % 3) * 16;
+      const h = 18 + (i % 4) * 10;
+      const w = 10 + (i % 3) * 5.5;
       const tx = Math.cos(ang) * dist;
       const tz = Math.sin(ang) * dist;
-      const tower = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * 0.8), silhouetteMat);
-      tower.position.set(tx, h * 0.5 - 1, tz);
-      this.mapGroup.add(tower);
-      // Horizontal floor window strips
+      const tGroup = new THREE.Group();
+      tGroup.position.set(tx, -1, tz);
+      tGroup.rotation.y = -ang;
+
+      // Primary mass
+      const mainTower = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * 0.78), silhouetteMat);
+      mainTower.position.y = h * 0.5;
+      tGroup.add(mainTower);
+
+      // Stepped upper tier or industrial silo
+      const upperH = h * (0.28 + (i % 2) * 0.14);
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, upperH, w * 0.55), stackMat);
+      upper.position.set((i % 2 === 0 ? -1 : 1) * w * 0.1, h + upperH * 0.5, 0);
+      tGroup.add(upper);
+
+      // Window band accents
+      const bandMat = i % 3 === 0 ? warmWinMat : winMat;
       for (let f = 1; f <= 3; f++) {
-        const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.15, 0.55, w * 0.8 + 0.15), winMat);
-        band.position.set(tx, (h * f) / 4, tz);
-        this.mapGroup.add(band);
+        const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.12, 0.48, w * 0.78 + 0.12), bandMat);
+        band.position.y = (h * f) / 4;
+        tGroup.add(band);
       }
-      const capBeacon = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), beaconMat);
-      capBeacon.position.set(tx, h - 0.5, tz);
-      this.mapGroup.add(capBeacon);
+
+      // Tall cooling stack / crane jib on alternating towers
+      if (i % 3 === 0) {
+        const stack = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.8, h * 0.7, 12), stackMat);
+        stack.position.set(w * 0.25, h + h * 0.25, w * 0.18);
+        tGroup.add(stack);
+      }
+      if (i % 4 === 1) {
+        const mast = new THREE.Mesh(new THREE.BoxGeometry(0.9, 14, 0.9), amberBeaconMat);
+        mast.position.set(0, h + upperH + 6.5, 0);
+        const jib = new THREE.Mesh(new THREE.BoxGeometry(20, 0.85, 0.9), stackMat);
+        jib.position.set(5.5, h + upperH + 12.2, 0);
+        tGroup.add(mast, jib);
+      }
+
+      // Rooftop mast + aviation warning beacon
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 7, 6), stackMat);
+      antenna.position.set(0, h + upperH + 3.5, 0);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.45, 8, 8),
+        i % 2 === 0 ? redBeaconMat : amberBeaconMat
+      );
+      beacon.position.set(0, h + upperH + 7.2, 0);
+      tGroup.add(antenna, beacon);
+
+      this.mapGroup.add(tGroup);
     }
 
-    // Build solids & collision AABBs
+    // Shared architectural trim & grounding AO materials
+    const aoMat = this.textures.getContactShadowMaterial();
+    const trimSteelMat = new THREE.MeshStandardMaterial({ color: 0x262e38, roughness: 0.42, metalness: 0.78 });
+    const fixtureMat = new THREE.MeshBasicMaterial({ color: 0xffd28a });
+
+    // Build solids, architectural trims, AO skirts & collision AABBs
     for (const s of mapDef.solids) {
-      const mat = this.textures.getSurfaceMaterial(s.material);
+      const isOverheadBeam = s.id.includes('beam') || s.id === 'gantry';
+      const mat = isOverheadBeam ? trimSteelMat : this.textures.getSurfaceMaterial(s.material);
       if (s.isRamp && s.rampDir) {
         // Smooth inclined steel ramp deck matching computeRampHeight + side guardrails
         const group = new THREE.Group();
@@ -1022,13 +1118,21 @@ export class GameEngine {
         const angle = Math.atan2(s.h, run);
         const deck = new THREE.Mesh(new THREE.BoxGeometry(width, 0.24, length), mat);
         const railMat = this.textures.getSurfaceMaterial('caution');
-        const railL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, length), railMat);
+        const railL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, length), railMat);
         railL.position.set(-width * 0.5 + 0.08, 0.18, 0);
-        const railR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, length), railMat);
+        const railR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, length), railMat);
         railR.position.set(width * 0.5 - 0.08, 0.18, 0);
+        // Anti-slip cross cleats along ramp deck
+        const cleatCount = Math.max(4, Math.floor(length / 1.4));
         const rampDeck = new THREE.Group();
         rampDeck.rotation.order = 'YXZ';
         rampDeck.add(deck, railL, railR);
+        for (let ci = 1; ci < cleatCount; ci++) {
+          const cz = -length * 0.5 + (ci / cleatCount) * length;
+          const cleat = new THREE.Mesh(new THREE.BoxGeometry(width - 0.34, 0.04, 0.08), trimSteelMat);
+          cleat.position.set(0, 0.13, cz);
+          rampDeck.add(cleat);
+        }
         rampDeck.position.set(s.x, s.y + s.h * 0.5 - 0.08, s.z);
         if (s.rampDir === 'nz') {
           rampDeck.rotation.y = 0;
@@ -1041,7 +1145,7 @@ export class GameEngine {
         }
         rampDeck.rotation.x = angle;
         group.add(rampDeck);
-        // Solid triangular side support wall underneath so ramp isn't floating
+        // Solid support underneath so ramp isn't floating
         const baseSupport = new THREE.Mesh(new THREE.BoxGeometry(s.w * 0.94, s.h * 0.45, s.d * 0.45), mat);
         baseSupport.position.set(
           s.x + (s.rampDir === 'px' ? s.w * 0.22 : s.rampDir === 'nx' ? -s.w * 0.22 : 0),
@@ -1056,9 +1160,93 @@ export class GameEngine {
         mesh.castShadow = s.castShadow !== false && !this.isSoftwareGl;
         mesh.receiveShadow = true;
         this.mapGroup.add(mesh);
+
+        // Grounded AO contact skirt under grounded structural blocks
+        if (s.y <= 0.05 && s.h >= 0.8 && s.w >= 1 && s.d >= 1) {
+          const ao = new THREE.Mesh(new THREE.PlaneGeometry(s.w + 1.0, s.d + 1.0), aoMat);
+          ao.rotation.x = -Math.PI / 2;
+          ao.position.set(s.x, 0.016, s.z);
+          this.mapGroup.add(ao);
+        }
+
+        // Architectural corner castings & roof ribs on maritime shipping containers
+        if (
+          (s.material === 'container_amber' ||
+            s.material === 'container_teal' ||
+            s.material === 'container_slate') &&
+          s.h >= 2.4 &&
+          s.w >= 2.5
+        ) {
+          const postW = 0.22;
+          for (const sx of [-1, 1]) {
+            for (const sz of [-1, 1]) {
+              const post = new THREE.Mesh(new THREE.BoxGeometry(postW, s.h + 0.06, postW), trimSteelMat);
+              post.position.set(
+                s.x + sx * (s.w * 0.5 - 0.04),
+                s.y + s.h * 0.5,
+                s.z + sz * (s.d * 0.5 - 0.04)
+              );
+              this.mapGroup.add(post);
+            }
+          }
+          // Roof frame lip
+          const roofLip = new THREE.Mesh(
+            new THREE.BoxGeometry(s.w + 0.08, 0.14, s.d + 0.08),
+            trimSteelMat
+          );
+          roofLip.position.set(s.x, s.y + s.h - 0.04, s.z);
+          this.mapGroup.add(roofLip);
+        }
+
+        // Overhead crane beams & suspended industrial worklight bars
+        if (s.id.includes('beam') || s.id === 'gantry') {
+          const lightCount = s.d > s.w ? 3 : 4;
+          for (let li = 0; li < lightCount; li++) {
+            const frac = (li + 0.5) / lightCount - 0.5;
+            const housing = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 0.45), trimSteelMat);
+            const lens = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.06, 0.32), fixtureMat);
+            const lx = s.d > s.w ? s.x : s.x + frac * s.w * 0.72;
+            const lz = s.d > s.w ? s.z + frac * s.d * 0.72 : s.z;
+            housing.position.set(lx, s.y - 0.14, lz);
+            lens.position.set(lx, s.y - 0.25, lz);
+            this.mapGroup.add(housing, lens);
+          }
+        }
       }
       this.colliders.push(boxDefToAABB(s));
     }
+
+    // Subtle atmospheric drifting dust motes / coastal sea mist
+    const moteCount = mapDef.id === 'relay' ? 140 : 180;
+    const motePos = new Float32Array(moteCount * 3);
+    const moteBaseY = new Float32Array(moteCount);
+    const spanXm = mapDef.bounds.maxX - mapDef.bounds.minX;
+    const spanZm = mapDef.bounds.maxZ - mapDef.bounds.minZ;
+    for (let i = 0; i < moteCount; i++) {
+      // Deterministic pseudo-random distribution
+      const rx = ((i * 9301 + 49297) % 233280) / 233280;
+      const ry = ((i * 7193 + 12347) % 233280) / 233280;
+      const rz = ((i * 5471 + 81919) % 233280) / 233280;
+      motePos[i * 3] = mapDef.bounds.minX + rx * spanXm;
+      const py = 0.6 + ry * 12;
+      motePos[i * 3 + 1] = py;
+      moteBaseY[i] = py;
+      motePos[i * 3 + 2] = mapDef.bounds.minZ + rz * spanZm;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: mapDef.id === 'relay' ? 0xbce6ff : 0xf1ece2,
+      map: this.textures.getSoftParticleTexture(),
+      size: 0.22,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    this.dustPoints = new THREE.Points(moteGeo, moteMat);
+    this.dustBaseY = moteBaseY;
+    this.mapGroup.add(this.dustPoints);
 
     // Build destructible props
     for (const d of mapDef.destructibles) {
@@ -1483,6 +1671,7 @@ export class GameEngine {
     if (this.orbitalRing) {
       this.orbitalRing.rotation.z += dt * 0.01;
     }
+    this.animateAtmosphere(dt);
     const target = this.currentMapDef.showcaseTarget;
     const baseCam = this.currentMapDef.showcaseCamPos;
     const radius = Math.hypot(baseCam.x - target.x, baseCam.z - target.z);
@@ -3041,8 +3230,26 @@ export class GameEngine {
     }
   }
 
+  private animateAtmosphere(dt: number): void {
+    this.dustPhase += dt;
+    if (this.waterNormalTex) {
+      this.waterNormalTex.offset.x = (this.waterNormalTex.offset.x + dt * 0.032) % 1;
+      this.waterNormalTex.offset.y = (this.waterNormalTex.offset.y + dt * 0.018) % 1;
+    }
+    if (this.dustPoints && this.dustBaseY) {
+      const posAttr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < this.dustBaseY.length; i++) {
+        posAttr.setY(i, this.dustBaseY[i] + Math.sin(this.dustPhase * 0.55 + i * 0.7) * 0.35);
+      }
+      posAttr.needsUpdate = true;
+      const mat = this.dustPoints.material as THREE.PointsMaterial;
+      mat.opacity = this.staticSurgeActive ? 0.62 : 0.38;
+    }
+  }
+
   private updateVisuals(dt: number): void {
     if (this.orbitalRing) this.orbitalRing.rotation.z += dt * 0.01;
+    this.animateAtmosphere(dt);
 
     // Static Surge dynamic atmosphere blend
     const targetFogHex = this.staticSurgeActive ? this.currentMapDef.surgeFogHex : this.currentMapDef.fogHex;
@@ -3781,6 +3988,10 @@ export class GameEngine {
     this.exitPointerLockSafe();
     this.clearDynamicState();
     this.removeViewmodel();
+    if (this.envRT) {
+      this.envRT.dispose();
+      this.envRT = null;
+    }
     this.particles.dispose();
     this.textures.dispose();
     this.sound.dispose();

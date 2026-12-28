@@ -50,6 +50,17 @@ export function GameHUD({
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none overflow-hidden z-20">
+      {/* Subtle static filmic edge vignette (zero GPU filter cost) */}
+      {hud.phase === 'live' && !hud.isSniperScoped && (
+        <div
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 60%, rgba(5,8,12,0.34) 100%)',
+          }}
+        />
+      )}
+
       {/* Low-HP Vignette */}
       {lowHpRatio > 0.15 && (
         <div

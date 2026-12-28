@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { buildWeaponMesh } from '../game/rendering/MeshBuilders';
 import { TextureFactory } from '../game/rendering/TextureFactory';
 import { AttachmentSelection, CamoId, WeaponId } from '../game/types';
@@ -66,29 +65,55 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
     el.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0c1118);
+    scene.background = new THREE.Color(0x090d14);
 
+    const textures = new TextureFactory(renderer.capabilities.getMaxAnisotropy());
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const studioEnvScene = textures.createStudioEnvironmentScene();
+    const envRT = pmrem.fromScene(studioEnvScene, 0.04);
+    scene.environment = envRT.texture;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0xa5d8ff, 0x262930, 1.1);
-    const key = new THREE.DirectionalLight(0xffe0b5, 2.5);
-    key.position.set(2.5, 3.2, 2.8);
-    const rim = new THREE.DirectionalLight(0x22d3ee, 1.2);
-    rim.position.set(-2.5, 1.5, -2.5);
-    scene.add(hemi, key, rim);
+    const hemi = new THREE.HemisphereLight(0xbde2ff, 0x2a313c, 1.35);
+    const key = new THREE.DirectionalLight(0xffe6c2, 3.0);
+    key.position.set(2.4, 2.2, 3.4);
+    const rim = new THREE.DirectionalLight(0x52c8fa, 1.75);
+    rim.position.set(-2.6, 2.0, -2.4);
+    const fill = new THREE.DirectionalLight(0xdbeafe, 1.35);
+    fill.position.set(-1.6, 0.9, 2.8);
+    scene.add(hemi, key, rim, fill);
 
-    // Subtle turntable pedestal ring
+    // Machined armorer turntable pedestal with brushed steel rim & subtle radial ticks
+    const pedGroup = new THREE.Group();
+    pedGroup.position.y = -0.26;
     const ped = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.55, 0.6, 0.03, 36),
-      new THREE.MeshStandardMaterial({ color: 0x161d26, roughness: 0.45, metalness: 0.65 })
+      new THREE.CylinderGeometry(0.55, 0.62, 0.035, 48),
+      new THREE.MeshStandardMaterial({ color: 0x10161e, roughness: 0.68, metalness: 0.32 })
     );
-    ped.position.y = -0.26;
-    scene.add(ped);
+    const rimRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.555, 0.009, 10, 64),
+      new THREE.MeshStandardMaterial({ color: 0x8ea0b2, roughness: 0.24, metalness: 0.92 })
+    );
+    rimRing.rotation.x = Math.PI / 2;
+    rimRing.position.y = 0.017;
+    const innerRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.37, 0.382, 48),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.38, side: THREE.DoubleSide })
+    );
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.019;
+    const tickMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45 });
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.002, i % 3 === 0 ? 0.06 : 0.032), tickMat);
+      tick.position.set(Math.sin(a) * 0.46, 0.019, Math.cos(a) * 0.46);
+      tick.rotation.y = a;
+      pedGroup.add(tick);
+    }
+    pedGroup.add(ped, rimRing, innerRing);
+    scene.add(pedGroup);
 
-    const camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 20);
-    const textures = new TextureFactory(renderer.capabilities.getMaxAnisotropy());
+    const camera = new THREE.PerspectiveCamera(40, w / h, 0.05, 20);
     const weaponHolder = new THREE.Group();
     scene.add(weaponHolder);
 
@@ -158,10 +183,10 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
 
     stateRef.current.requestRender = requestRender;
 
-    // Rebuild weapon mesh immediately
+    // Rebuild weapon mesh immediately and paint first frame synchronously
     const rig = buildWeaponMesh(weaponId, attachments, camo, textures, false);
     weaponHolder.add(rig.group);
-    requestRender();
+    doRender();
 
     // Drag-orbit handlers
     let dragging = false;
@@ -214,6 +239,7 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
       window.removeEventListener('pointerup', onUp);
       renderer.domElement.removeEventListener('wheel', onWheel);
       ro.disconnect();
+      envRT.dispose();
       textures.dispose();
       renderer.dispose();
     };
