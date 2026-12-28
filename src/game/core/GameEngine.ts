@@ -25,13 +25,17 @@ import {
   TurretRig,
   ViewmodelRig,
   buildAutoTurret,
+  buildBollard,
+  buildCableReel,
   buildDestructibleProp,
   buildDomFlagBeacon,
   buildEuroPallet,
+  buildIbcTote,
   buildOilDrum,
   buildOperatorRig,
   buildReconDrone,
   buildSandbagWall,
+  buildShippingCarton,
   buildTrafficCone,
   buildViewmodelRig,
 } from '../rendering/MeshBuilders';
@@ -453,7 +457,7 @@ export class GameEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.14;
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(this.computePixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && settings.graphicsQuality !== 'low';
@@ -1220,7 +1224,44 @@ export class GameEngine {
           this.mapGroup.add(plinth, collar, hazardBand);
         }
 
-        // Perimeter seawall coping cap + chain-link security fencing with steel posts
+        // Baked directional cool blue-slate sun shadow so every structure grounds firmly on concrete
+        if (s.y <= 0.05 && s.h >= 0.9 && s.w >= 1 && s.d >= 1 && !s.id.startsWith('w_')) {
+          const shLen = Math.min(8.5, s.h * 1.15);
+          const sh = new THREE.Mesh(
+            new THREE.PlaneGeometry(shLen, Math.max(s.w, s.d) * 0.94),
+            this.textures.getDirectionalShadowMaterial()
+          );
+          sh.rotation.x = -Math.PI / 2;
+          const sunAng = Math.atan2(-sunDir.z, -sunDir.x);
+          sh.rotation.z = -sunAng;
+          sh.position.set(
+            s.x - sunDir.x * (shLen * 0.45 + Math.min(s.w, s.d) * 0.25),
+            0.014,
+            s.z - sunDir.z * (shLen * 0.45 + Math.min(s.w, s.d) * 0.25)
+          );
+          this.mapGroup.add(sh);
+        }
+
+        // Low concrete bunker/cover architectural coping lip & weathered hazard corner strips
+        if (s.material === 'concrete' && s.h <= 1.6 && s.h >= 0.9 && s.w >= 2.5) {
+          const cap = new THREE.Mesh(
+            new THREE.BoxGeometry(s.w + 0.14, 0.12, s.d + 0.14),
+            copingMat
+          );
+          cap.position.set(s.x, s.y + s.h - 0.04, s.z);
+          this.mapGroup.add(cap);
+          const cautionMat = this.textures.getSurfaceMaterial('caution');
+          for (const sx of [-1, 1]) {
+            const strip = new THREE.Mesh(
+              new THREE.BoxGeometry(0.18, s.h * 0.55, s.d + 0.04),
+              cautionMat
+            );
+            strip.position.set(s.x + sx * (s.w * 0.5 - 0.06), s.y + s.h * 0.45, s.z);
+            this.mapGroup.add(strip);
+          }
+        }
+
+        // Perimeter seawall coping cap + concrete buttress pilasters + bulkhead amber lights + barbed-wire fence
         if (s.id === 'w_north' || s.id === 'w_south' || s.id === 'w_west' || s.id === 'w_east') {
           const coping = new THREE.Mesh(
             new THREE.BoxGeometry(s.w + 0.28, 0.26, s.d + 0.28),
@@ -1245,20 +1286,56 @@ export class GameEngine {
           topRail.position.set(s.x, s.y + s.h + 0.26 + fenceH, s.z);
           this.mapGroup.add(topRail);
 
+          // Horizontal galvanized conduit pipe running along inside wall face
+          const inward = s.id === 'w_north' ? 1.06 : s.id === 'w_south' ? -1.06 : s.id === 'w_west' ? 1.06 : -1.06;
+          const conduit = new THREE.Mesh(
+            new THREE.BoxGeometry(isAlongX ? fenceLen : 0.08, 0.08, isAlongX ? 0.08 : fenceLen),
+            galvanizedMat
+          );
+          conduit.position.set(isAlongX ? s.x : s.x + inward, 3.6, isAlongX ? s.z + inward : s.z);
+          this.mapGroup.add(conduit);
+
+          // Dark damp tide/splash grime band along bottom 0.9m of seawall
+          const grimeMat = new THREE.MeshBasicMaterial({ color: 0x161b21, transparent: true, opacity: 0.42 });
+          const grime = new THREE.Mesh(
+            new THREE.PlaneGeometry(fenceLen, 0.95),
+            grimeMat
+          );
+          grime.position.set(isAlongX ? s.x : s.x + inward * 0.98, 0.475, isAlongX ? s.z + inward * 0.98 : s.z);
+          if (s.id === 'w_south') grime.rotation.y = Math.PI;
+          else if (s.id === 'w_west') grime.rotation.y = Math.PI / 2;
+          else if (s.id === 'w_east') grime.rotation.y = -Math.PI / 2;
+          this.mapGroup.add(grime);
+
           const postCount = Math.max(4, Math.floor(fenceLen / 8));
           for (let pi = 0; pi <= postCount; pi++) {
             const frac = pi / postCount - 0.5;
+            const px = isAlongX ? s.x + frac * fenceLen : s.x;
+            const pz = isAlongX ? s.z : s.z + frac * fenceLen;
             const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, fenceH + 0.15, 6), galvanizedMat);
-            post.position.set(
-              isAlongX ? s.x + frac * fenceLen : s.x,
-              s.y + s.h + 0.26 + fenceH * 0.5,
-              isAlongX ? s.z : s.z + frac * fenceLen
-            );
-            this.mapGroup.add(post);
+            post.position.set(px, s.y + s.h + 0.26 + fenceH * 0.5, pz);
+            // Angled barbed-wire extension arm on fence posts
+            const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.52, 5), galvanizedMat);
+            arm.position.set(isAlongX ? px : px + inward * 0.14, s.y + s.h + 0.26 + fenceH + 0.2, isAlongX ? pz + inward * 0.14 : pz);
+            if (isAlongX) arm.rotation.x = inward > 0 ? 0.58 : -0.58;
+            else arm.rotation.z = inward > 0 ? -0.58 : 0.58;
+            this.mapGroup.add(post, arm);
+
+            // Concrete vertical buttress pilaster & caged bulkhead amber lamp every 2nd bay
+            if (pi % 2 === 0 && pi > 0 && pi < postCount) {
+              const pil = new THREE.Mesh(
+                new THREE.BoxGeometry(isAlongX ? 0.9 : 0.55, s.h, isAlongX ? 0.55 : 0.9),
+                copingMat
+              );
+              pil.position.set(isAlongX ? px : s.x + inward * 0.96, s.h * 0.5, isAlongX ? s.z + inward * 0.96 : pz);
+              const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.18), fixtureMat);
+              lamp.position.set(isAlongX ? px : s.x + inward * 1.24, 4.15, isAlongX ? s.z + inward * 1.24 : pz);
+              this.mapGroup.add(pil, lamp);
+            }
           }
         }
 
-        // Architectural corner castings, roof ribs & galvanized double-door locking bars on shipping containers
+        // Architectural corner castings, roof ribs, galvanized double-door locking bars & ISO container placards
         if (
           (s.material === 'container_amber' ||
             s.material === 'container_teal' ||
@@ -1285,8 +1362,16 @@ export class GameEngine {
           roofLip.position.set(s.x, s.y + s.h - 0.04, s.z);
           this.mapGroup.add(roofLip);
 
-          // Cargo double-door vertical seam, galvanized locking bars, handles & hinges on ±Z ends
+          // ISO serial/tare/hazard placard on container flank
           if (s.d >= 6 && s.w <= 4.5) {
+            const code = s.material === 'container_amber' ? 'MAEU 482910' : s.material === 'container_teal' ? 'MSCU 773109' : 'HLXU 219044';
+            const placMat = this.textures.getContainerPlacardMaterial(code);
+            for (const sideX of [-1, 1]) {
+              const plac = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.8), placMat);
+              plac.position.set(s.x + sideX * (s.w * 0.5 + 0.03), s.y + s.h * 0.56, s.z - s.d * 0.22);
+              plac.rotation.y = sideX > 0 ? Math.PI / 2 : -Math.PI / 2;
+              this.mapGroup.add(plac);
+            }
             for (const dirZ of [-1, 1]) {
               const endZ = s.z + dirZ * (s.d * 0.5 + 0.035);
               const seam = new THREE.Mesh(new THREE.BoxGeometry(0.06, s.h - 0.28, 0.04), trimSteelMat);
@@ -1328,8 +1413,23 @@ export class GameEngine {
           }
         }
 
-        // Overhead crane beams, truss catwalk rails, hoist cables & warm volumetric floodlight cones
+        // Overhead crane beams: underside I-beam cross-ribs, yellow warning end fascia, hoist cables & warm volumetric floodlight cones
         if (isOverheadBeam) {
+          // Underside structural I-beam cross-girders breaking up flat slab underside
+          const ribCount = Math.max(4, Math.floor(Math.max(s.w, s.d) / 6));
+          for (let ri = 0; ri <= ribCount; ri++) {
+            const rf = ri / ribCount - 0.5;
+            const rib = new THREE.Mesh(
+              new THREE.BoxGeometry(s.d > s.w ? s.w : 0.42, 0.55, s.d > s.w ? 0.42 : s.d),
+              trimSteelMat
+            );
+            rib.position.set(
+              s.d > s.w ? s.x : s.x + rf * s.w * 0.92,
+              s.y - 0.28,
+              s.d > s.w ? s.z + rf * s.d * 0.92 : s.z
+            );
+            this.mapGroup.add(rib);
+          }
           const lightCount = s.d > s.w ? 3 : 4;
           for (let li = 0; li < lightCount; li++) {
             const frac = (li + 0.5) / lightCount - 0.5;
@@ -1348,7 +1448,6 @@ export class GameEngine {
             cone.position.set(lx, s.y - 3.85, lz);
             this.mapGroup.add(cone);
           }
-          // Vertical hoist steel cables dangling from side gantry beams
           if (s.id === 'crane_wbeam' || s.id === 'crane_ebeam') {
             const cableX = s.id === 'crane_wbeam' ? s.x + 1.8 : s.x - 1.8;
             for (const cz of [-7, 7]) {
@@ -1505,6 +1604,76 @@ export class GameEngine {
         shaft.position.set(sx, sy, sz);
         shaft.rotation.set(0.14, 0.42, -0.58);
         this.mapGroup.add(shaft);
+      }
+
+      // Overhead catenary sagging power cables strung between gantry crane beams
+      const cableMat = new THREE.MeshBasicMaterial({ color: 0x161a1f });
+      for (const [cz, sag] of [[-18, 2.2], [-2, 1.8], [18, 2.4]] as Array<[number, number]>) {
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-24, 15.8, cz),
+          new THREE.Vector3(0, 15.8 - sag, cz + 0.6),
+          new THREE.Vector3(24, 15.8, cz),
+        ]);
+        const cGeo = new THREE.TubeGeometry(curve, 18, 0.045, 5, false);
+        this.mapGroup.add(new THREE.Mesh(cGeo, cableMat));
+      }
+
+      // Custom GLSL Fresnel reflective rain puddles scattered across wet port concrete
+      const puddleMat = this.textures.createRainPuddleMaterial(sunDir, mapDef.sunHex, mapDef.skyHorizonHex);
+      for (const [px, pz, pw, pd, prot] of [
+        [-4.2, 19.5, 6.4, 4.2, 0.3],
+        [5.8, 14.5, 5.2, 3.6, -0.5],
+        [-12.2, 21.0, 4.8, 3.2, 1.1],
+        [10.5, 22.8, 5.8, 3.8, 0.7],
+        [2.4, -19.5, 6.2, 4.0, -0.4],
+      ] as Array<[number, number, number, number, number]>) {
+        const puddle = new THREE.Mesh(new THREE.PlaneGeometry(pw, pd), puddleMat);
+        puddle.rotation.x = -Math.PI / 2;
+        puddle.rotation.z = prot;
+        puddle.position.set(px, 0.019, pz);
+        this.mapGroup.add(puddle);
+      }
+
+      // Safety steel bollards flanking central alley & spawn bunker mouths
+      for (const [bx, bz] of [
+        [-11.2, 26.8], [11.2, 26.8], [-11.2, -26.8], [11.2, -26.8],
+        [-14.2, 18.8], [14.2, 18.8], [-14.2, -18.8], [14.2, -18.8],
+      ] as Array<[number, number]>) {
+        const bol = buildBollard();
+        bol.position.set(bx, 0, bz);
+        this.mapGroup.add(bol);
+      }
+
+      // Heavy industrial wooden mooring/power cable reels & translucent 1000L IBC liquid totes
+      for (const [rx, rz, rot] of [
+        [-19.8, 25.4, 0.3], [19.8, -25.4, 1.1], [-26.2, 18.5, -0.4],
+      ] as Array<[number, number, number]>) {
+        const reel = buildCableReel(this.textures);
+        reel.position.set(rx, 0, rz);
+        reel.rotation.y = rot;
+        this.mapGroup.add(reel);
+      }
+
+      for (const [tx, tz, rot] of [
+        [-19.6, 34.8, 0.12], [19.6, 34.8, -0.18], [-19.6, -34.8, 0.25], [19.6, -34.8, -0.1],
+      ] as Array<[number, number, number]>) {
+        const tote = buildIbcTote(this.textures);
+        tote.position.set(tx, 0, tz);
+        tote.rotation.y = rot;
+        this.mapGroup.add(tote);
+      }
+
+      // Stacked cardboard shipping cartons sealed with packing tape near warehouses
+      for (const [cx, cz, ry] of [
+        [-14.4, 24.4, 0.22], [14.4, 24.6, -0.18], [-14.4, -24.4, 0.4],
+      ] as Array<[number, number, number]>) {
+        const b1 = buildShippingCarton();
+        b1.position.set(cx, 0, cz);
+        b1.rotation.y = ry;
+        const b2 = buildShippingCarton();
+        b2.position.set(cx + 0.1, 0.42, cz - 0.05);
+        b2.rotation.y = ry + 0.32;
+        this.mapGroup.add(b1, b2);
       }
     }
 
@@ -3530,6 +3699,9 @@ export class GameEngine {
     }
     if (this.textures.waterUniforms) {
       this.textures.waterUniforms.uTime.value += dt;
+    }
+    if (this.textures.puddleUniforms) {
+      this.textures.puddleUniforms.uTime.value += dt;
     }
     if (this.waterNormalTex) {
       this.waterNormalTex.offset.x = (this.waterNormalTex.offset.x + dt * 0.032) % 1;

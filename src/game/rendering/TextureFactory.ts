@@ -53,7 +53,7 @@ function makeCanvas(size = 512): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
   return [c, ctx];
 }
 
@@ -117,6 +117,7 @@ export class TextureFactory {
   private waterNormalTex: THREE.CanvasTexture | null = null;
   public skyUniforms: { uTime: { value: number } } | null = null;
   public waterUniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 } } | null = null;
+  public puddleUniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 } } | null = null;
 
   constructor(maxAnisotropy = 4) {
     this.maxAnisotropy = Math.max(1, maxAnisotropy);
@@ -1279,15 +1280,15 @@ export class TextureFactory {
     const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
     if (cached) return cached;
 
-    const S = 256;
+    const S = 512;
     const [c, ctx] = makeCanvas(S);
     const [h, hctx] = makeCanvas(S);
     const r = seededRand(variant === 'multicam' ? 111 : variant === 'ranger_green' ? 222 : 333);
 
     const palettes: Record<string, string[]> = {
-      multicam: ['#7a7259', '#565942', '#3f3d2d', '#a39778', '#685944'],
-      slate_tactical: ['#3c4652', '#2d3540', '#4f5b69', '#252c35', '#5a6674'],
-      ranger_green: ['#424f3c', '#303b2c', '#54614b', '#262e23', '#605a46'],
+      multicam: ['#766d56', '#545740', '#3a3929', '#9b8f72', '#645440', '#484a36'],
+      slate_tactical: ['#38424d', '#29303a', '#485461', '#222831', '#54606e'],
+      ranger_green: ['#404d3a', '#2e382a', '#515e48', '#242b21', '#5c5742'],
       infected: ['#231b24', '#311f24', '#1a161b', '#3f2c27', '#2b202e'],
     };
     const pal = palettes[variant];
@@ -1296,34 +1297,53 @@ export class TextureFactory {
     hctx.fillStyle = '#808080';
     hctx.fillRect(0, 0, S, S);
 
-    // Organic blotch camouflage shapes
-    for (let i = 0; i < 90; i++) {
+    // Multi-layered soft organic blotch camouflage shapes (zero boxy squares!)
+    for (let i = 0; i < 190; i++) {
       ctx.fillStyle = pal[1 + Math.floor(r() * (pal.length - 1))];
       const cx = r() * S;
       const cy = r() * S;
-      const rw = 12 + r() * 44;
-      const rh = 8 + r() * 24;
+      const rw = 16 + r() * 62;
+      const rh = 10 + r() * 34;
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(r() * Math.PI);
+      ctx.globalAlpha = 0.65 + r() * 0.3;
       ctx.beginPath();
       ctx.ellipse(0, 0, rw, rh, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
+    ctx.globalAlpha = 1;
 
-    // Ripstop woven cross-hatch micro-texture + soft stitched grain
+    // Subtle fabric fold shadows & dusty knee/elbow wear patina
+    for (let i = 0; i < 18; i++) {
+      const y = r() * S;
+      const grad = ctx.createLinearGradient(0, y - 18, 0, y + 18);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(0.5, 'rgba(12,14,10,0.16)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, y - 18, S, 36);
+      const hgrad = hctx.createLinearGradient(0, y - 18, 0, y + 18);
+      hgrad.addColorStop(0, 'rgba(128,128,128,0)');
+      hgrad.addColorStop(0.5, 'rgba(70,70,70,0.35)');
+      hgrad.addColorStop(1, 'rgba(128,128,128,0)');
+      hctx.fillStyle = hgrad;
+      hctx.fillRect(0, y - 18, S, 36);
+    }
+
+    // Fine diagonal twill / ripstop Cordura weave
     const img = ctx.getImageData(0, 0, S, S);
     const hImg = hctx.getImageData(0, 0, S, S);
     for (let y = 0; y < S; y++) {
       for (let x = 0; x < S; x++) {
-        const rip = (x % 16 === 0 || y % 16 === 0) ? 1.05 : 1.0;
-        const weave = ((x + y) % 2 === 0 ? 0.965 : 1.035) * rip;
+        const rip = (x % 20 === 0 || y % 20 === 0) ? 1.04 : 1.0;
+        const twill = ((x + y) % 3 === 0 ? 0.96 : 1.03) * rip;
         const idx = (y * S + x) * 4;
-        img.data[idx] = Math.min(255, Math.round(img.data[idx] * weave));
-        img.data[idx + 1] = Math.min(255, Math.round(img.data[idx + 1] * weave));
-        img.data[idx + 2] = Math.min(255, Math.round(img.data[idx + 2] * weave));
-        const hv = Math.min(255, Math.max(0, Math.round(128 + (weave - 1.0) * 420)));
+        img.data[idx] = Math.min(255, Math.round(img.data[idx] * twill));
+        img.data[idx + 1] = Math.min(255, Math.round(img.data[idx + 1] * twill));
+        img.data[idx + 2] = Math.min(255, Math.round(img.data[idx + 2] * twill));
+        const hv = Math.min(255, Math.max(0, Math.round(hImg.data[idx] + (twill - 1.0) * 320)));
         hImg.data[idx] = hv;
         hImg.data[idx + 1] = hv;
         hImg.data[idx + 2] = hv;
@@ -1332,12 +1352,22 @@ export class TextureFactory {
     ctx.putImageData(img, 0, 0);
     hctx.putImageData(hImg, 0, 0);
 
+    // Double-stitched tactical panel seams
+    ctx.strokeStyle = 'rgba(20,20,16,0.38)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    ctx.moveTo(0, 128); ctx.lineTo(S, 128);
+    ctx.moveTo(0, 384); ctx.lineTo(S, 384);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      map: this.wrapTex(c, true, 2, 2),
-      normalMap: this.wrapTex(buildNormalFromHeight(h, 2.2), false, 2, 2),
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughness: 0.92,
+      map: this.wrapTex(c, true, 1.5, 1.5),
+      normalMap: this.wrapTex(buildNormalFromHeight(h, 2.4), false, 1.5, 1.5),
+      normalScale: new THREE.Vector2(0.82, 0.82),
+      roughness: 0.91,
       metalness: 0.04,
     });
     this.extraMatCache.set(key, mat);
@@ -1459,40 +1489,54 @@ export class TextureFactory {
     const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
     if (cached) return cached;
 
-    const S = 256;
+    const S = 512;
     const [c, ctx] = makeCanvas(S);
     const [e, ectx] = makeCanvas(S);
     const r = seededRand(880 + variant * 43);
 
-    // Concrete/aluminum frame grid
-    ctx.fillStyle = variant % 2 === 0 ? '#27313c' : '#31363d';
+    // Architectural low-E glass spandrel frame
+    ctx.fillStyle = variant % 2 === 0 ? '#323e4b' : '#3b434d';
     ctx.fillRect(0, 0, S, S);
     ectx.fillStyle = '#000000';
     ectx.fillRect(0, 0, S, S);
 
-    const cols = 8;
-    const rows = 12;
+    const cols = 10;
+    const rows = 16;
     const cw = S / cols;
     const rh = S / rows;
     for (let gy = 0; gy < rows; gy++) {
+      // Subtle floor slab spandrel band
+      ctx.fillStyle = 'rgba(28,34,42,0.55)';
+      ctx.fillRect(0, gy * rh, S, 7);
       for (let gx = 0; gx < cols; gx++) {
-        const lit = r() > 0.72;
+        const lit = r() > 0.87; // Realistic afternoon: mostly sky reflection, rare lit offices!
         const warm = r() > 0.35;
         const x0 = gx * cw + 3;
-        const y0 = gy * rh + 4;
+        const y0 = gy * rh + 7;
+        const pw = cw - 6;
+        const ph = rh - 10;
         if (lit) {
-          ctx.fillStyle = warm ? '#d8b482' : '#9cc3de';
-          ectx.fillStyle = warm ? '#785a30' : '#36556e';
-          ectx.fillRect(x0, y0, cw - 6, rh - 8);
+          ctx.fillStyle = warm ? '#d8b786' : '#a8c6dc';
+          ectx.fillStyle = warm ? '#604524' : '#2a4457';
+          ectx.fillRect(x0, y0, pw, ph);
         } else {
-          const lum = 36 + Math.floor(r() * 24);
-          ctx.fillStyle = `rgb(${lum},${lum + 10},${lum + 22})`;
+          // Sky reflection gradient on tinted curtain-wall pane
+          const g = ctx.createLinearGradient(x0, y0, x0, y0 + ph);
+          const lum = 54 + Math.floor(r() * 34);
+          g.addColorStop(0, `rgb(${lum + 14},${lum + 26},${lum + 42})`);
+          g.addColorStop(1, `rgb(${lum - 8},${lum + 2},${lum + 14})`);
+          ctx.fillStyle = g;
         }
-        ctx.fillRect(x0, y0, cw - 6, rh - 8);
-        // Subtle window blind line
-        if (r() > 0.45) {
-          ctx.fillStyle = 'rgba(18,22,28,0.45)';
-          ctx.fillRect(x0, y0, cw - 6, (rh - 8) * (0.2 + r() * 0.3));
+        ctx.fillRect(x0, y0, pw, ph);
+        // Subtle interior ceiling blind shadow
+        if (r() > 0.42) {
+          ctx.fillStyle = 'rgba(20,26,34,0.42)';
+          ctx.fillRect(x0, y0, pw, ph * (0.22 + r() * 0.28));
+        }
+        // Thin diagonal specular glass sheen
+        if (r() > 0.65) {
+          ctx.fillStyle = 'rgba(210,228,245,0.09)';
+          ctx.fillRect(x0 + 2, y0 + 2, pw * 0.35, ph - 4);
         }
       }
     }
@@ -1502,9 +1546,9 @@ export class TextureFactory {
       map: this.wrapTex(c, true, 1, 2),
       emissive: 0xffffff,
       emissiveMap: this.wrapTex(e, true, 1, 2),
-      emissiveIntensity: 0.7,
-      roughness: 0.28,
-      metalness: 0.72,
+      emissiveIntensity: 0.48,
+      roughness: 0.22,
+      metalness: 0.78,
     });
     this.extraMatCache.set(key, mat);
     this.materialsToDispose.push(mat);
@@ -1692,23 +1736,305 @@ export class TextureFactory {
    * High-detail tactical Garmin/G-Shock LCD wrist watch face texture.
    */
   public getWatchDialTexture(): THREE.CanvasTexture {
-    const [c, ctx] = makeCanvas(128);
-    ctx.fillStyle = '#0d1514';
-    ctx.fillRect(0, 0, 128, 128);
-    ctx.strokeStyle = '#384642';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(6, 6, 116, 116);
-    ctx.fillStyle = '#89b4a0';
-    ctx.font = 'bold 34px monospace';
-    ctx.fillText('14:08', 14, 70);
-    ctx.font = 'bold 15px monospace';
-    ctx.fillStyle = '#5f8574';
-    ctx.fillText('000N · 18M', 16, 36);
-    ctx.fillText('HR 078', 32, 102);
+    const [c, ctx] = makeCanvas(256);
+    ctx.fillStyle = '#0c1211';
+    ctx.fillRect(0, 0, 256, 256);
+    // Subtle brushed bezel ring
+    ctx.strokeStyle = '#3b4349';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(128, 128, 114, 0, Math.PI * 2);
+    ctx.stroke();
+    // Fine compass tick ring
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const r0 = i % 3 === 0 ? 86 : 94;
+      ctx.strokeStyle = i === 27 ? '#f59e0b' : 'rgba(148,175,162,0.5)';
+      ctx.lineWidth = i % 3 === 0 ? 4 : 2;
+      ctx.beginPath();
+      ctx.moveTo(128 + Math.cos(a) * r0, 128 + Math.sin(a) * r0);
+      ctx.lineTo(128 + Math.cos(a) * 102, 128 + Math.sin(a) * 102);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#9ec4b0';
+    ctx.font = 'bold 48px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('14:21', 128, 134);
+    ctx.font = 'bold 20px monospace';
+    ctx.fillStyle = '#6b9480';
+    ctx.fillText('000° N', 128, 86);
+    ctx.fillText('HR 074 · 18M', 128, 174);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     this.texturesToDispose.push(tex);
     return tex;
+  }
+
+  /**
+   * Dark matte steel tactical armory slatwall / pegboard for the Gunsmith workshop backdrop.
+   */
+  public getArmoryPegboardMaterial(): THREE.MeshStandardMaterial {
+    const key = 'armory_peg';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    ctx.fillStyle = '#1b2026';
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#a0a0a0';
+    hctx.fillRect(0, 0, S, S);
+
+    // Subtle brushed steel horizontal slats + soft vertical ambient shade
+    for (let y = 0; y < S; y += 64) {
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.fillRect(0, y, S, 4);
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fillRect(0, y + 4, S, 2);
+      hctx.fillStyle = '#606060';
+      hctx.fillRect(0, y, S, 4);
+    }
+    // Crisp recessed circular pegboard holes (dark inner top shadow + faint lower chamfer glint)
+    for (let y = 24; y < S; y += 32) {
+      for (let x = 24; x < S; x += 32) {
+        // Subtle light catch on lower rim where overhead LED grazes the bottom edge of a hole
+        ctx.fillStyle = 'rgba(130,145,165,0.22)';
+        ctx.beginPath();
+        ctx.arc(x, y + 1.1, 4.6, 0, Math.PI);
+        ctx.fill();
+        // Matte recessed hole void
+        ctx.fillStyle = '#07090c';
+        ctx.beginPath();
+        ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Upper inner cavity shadow
+        ctx.fillStyle = '#020305';
+        ctx.beginPath();
+        ctx.arc(x, y - 0.8, 3.2, Math.PI, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true, 3, 2),
+      normalMap: this.wrapTex(buildNormalFromHeight(h, 1.4), false, 3, 2),
+      normalScale: new THREE.Vector2(0.24, 0.24),
+      roughness: 0.62,
+      metalness: 0.64,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Woven Cordura PALS/MOLLE webbing texture for realistic Crye JPC plate carriers & assault packs.
+   */
+  public getMolleWebbingMaterial(hexColor = '#5e5545'): THREE.MeshStandardMaterial {
+    const key = `molle_${hexColor}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    ctx.fillStyle = hexColor;
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#707070';
+    hctx.fillRect(0, 0, S, S);
+
+    // Horizontal raised nylon webbing rows & vertical bar-tack stitches
+    for (let y = 16; y < S; y += 44) {
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(0, y - 3, S, 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(0, y, S, 20);
+      hctx.fillStyle = '#c8c8c8';
+      hctx.fillRect(0, y, S, 20);
+      for (let x = 0; x < S; x += 36) {
+        ctx.fillStyle = 'rgba(15,15,12,0.55)';
+        ctx.fillRect(x, y, 4, 20);
+        hctx.fillStyle = '#404040';
+        hctx.fillRect(x, y, 4, 20);
+      }
+    }
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true, 1, 1),
+      normalMap: this.wrapTex(buildNormalFromHeight(h, 3.0), false, 1, 1),
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.9,
+      metalness: 0.05,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Soft cool blue-slate feathered directional shadow decal so objects anchor strongly
+   * with dramatic golden-hour sunlight contrast on both GPU and software WebGL.
+   */
+  public getDirectionalShadowMaterial(): THREE.MeshBasicMaterial {
+    const key = 'dir_shadow';
+    const cached = this.extraMatCache.get(key) as THREE.MeshBasicMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 128;
+    const [c, ctx] = makeCanvas(S);
+    ctx.clearRect(0, 0, S, S);
+    const g = ctx.createLinearGradient(0, 64, S, 64);
+    g.addColorStop(0, 'rgba(12,18,28,0.68)');
+    g.addColorStop(0.55, 'rgba(12,18,28,0.42)');
+    g.addColorStop(1, 'rgba(12,18,28,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 10, S, S - 20);
+    // Feather top and bottom edges softly
+    ctx.globalCompositeOperation = 'destination-in';
+    const vg = ctx.createLinearGradient(0, 0, 0, S);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(0.22, 'rgba(0,0,0,1)');
+    vg.addColorStop(0.78, 'rgba(0,0,0,1)');
+    vg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, S, S);
+    ctx.globalCompositeOperation = 'source-over';
+
+    const tex = new THREE.CanvasTexture(c);
+    this.texturesToDispose.push(tex);
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Custom GLSL Fresnel reflective rain puddle shader with soft organic masked perimeter
+   * reflecting sky, horizon glow, and subtle breeze ripples over wet harbor concrete.
+   */
+  public createRainPuddleMaterial(
+    sunDirVec: THREE.Vector3,
+    sunHex = '#ffd79e',
+    skyHex = '#a6c4df'
+  ): THREE.ShaderMaterial {
+    const uTime = { value: 0 };
+    const uSunDir = { value: sunDirVec.clone().normalize() };
+    this.puddleUniforms = { uTime, uSunDir };
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      uniforms: {
+        uTime,
+        uSunDir,
+        uSunColor: { value: new THREE.Color(sunHex) },
+        uSkyColor: { value: new THREE.Color(skyHex) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uSkyColor;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+
+        void main() {
+          vec2 d = vUv * 2.0 - 1.0;
+          float ang = atan(d.y, d.x);
+          float wobble = 0.14 * sin(ang * 3.0 + 1.2) + 0.08 * sin(ang * 5.0 - 0.7) + 0.05 * cos(ang * 7.0);
+          float r = length(d) + wobble;
+          float mask = smoothstep(0.95, 0.42, r);
+          if (mask <= 0.01) discard;
+
+          vec2 p = vWorldPos.xz;
+          float rip = sin(p.x * 7.0 + uTime * 2.2) * cos(p.y * 6.5 - uTime * 1.9) * 0.018;
+          vec3 N = normalize(vec3(-rip, 1.0, rip * 0.8));
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(uSunDir);
+          vec3 H = normalize(L + V);
+
+          float fres = mix(0.28, 0.94, pow(1.0 - max(dot(N, V), 0.0), 3.0));
+          float spec = pow(max(dot(N, H), 0.0), 120.0) * 1.8;
+          vec3 col = mix(vec3(0.08, 0.1, 0.13), uSkyColor * 0.85, fres) + uSunColor * spec;
+          gl_FragColor = vec4(col, mask * mix(0.38, 0.82, fres));
+        }
+      `,
+    });
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Authentic weathered ISO shipping container serial/tare/hazard placard decal.
+   */
+  public getContainerPlacardMaterial(code: string): THREE.MeshStandardMaterial {
+    const key = `cplac_${code}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    ctx.clearRect(0, 0, S, S);
+    ctx.fillStyle = 'rgba(232,235,238,0.82)';
+    ctx.font = 'bold 28px monospace';
+    ctx.fillText(code, 12, 48);
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText('45G1  MAX GR 30,480 KG', 12, 78);
+    ctx.fillText('TARE    3,820 KG', 12, 102);
+    // Subtle yellow/black cargo hazard diamond
+    ctx.save();
+    ctx.translate(46, 168);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = 'rgba(208,118,32,0.88)';
+    ctx.fillRect(-26, -26, 52, 52);
+    ctx.strokeStyle = '#1d2024';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-22, -22, 44, 44);
+    ctx.restore();
+    // Vertical rainwater rust drip streaks
+    const r = seededRand(code.charCodeAt(0) * 19);
+    for (let i = 0; i < 12; i++) {
+      const rx = r() * S;
+      const g = ctx.createLinearGradient(rx, 0, rx, S);
+      g.addColorStop(0, 'rgba(68,38,22,0.38)');
+      g.addColorStop(1, 'rgba(68,38,22,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(rx, 0, 2 + r() * 4, 120 + r() * 120);
+    }
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      transparent: true,
+      roughness: 0.78,
+      metalness: 0.15,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
   }
 
   /**
@@ -1865,6 +2191,7 @@ export class TextureFactory {
     this.waterNormalTex = null;
     this.skyUniforms = null;
     this.waterUniforms = null;
+    this.puddleUniforms = null;
     for (const t of this.texturesToDispose) {
       t.dispose();
     }

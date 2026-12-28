@@ -74,17 +74,21 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
     scene.environment = envRT.texture;
     pmrem.dispose();
 
+    stateRef.current.yaw = 0.58;
+    stateRef.current.pitch = 0.19;
+    stateRef.current.dist = 0.88;
+
     // Realistic armorer lighting: warm tungsten overhead lamp + cool daylight window fill
     const hemi = new THREE.HemisphereLight(0xc2d4e6, 0x312b24, 1.15);
-    const key = new THREE.DirectionalLight(0xffe1b5, 3.2);
+    const key = new THREE.DirectionalLight(0xffe1b5, 3.4);
     key.position.set(1.8, 2.8, 2.4);
-    const rim = new THREE.DirectionalLight(0x9fc2e6, 1.25);
-    rim.position.set(-2.8, 1.9, -2.0);
-    const fill = new THREE.DirectionalLight(0xd8e4f0, 0.95);
+    const rim = new THREE.DirectionalLight(0xaad0f2, 1.45);
+    rim.position.set(-2.6, 1.9, -1.8);
+    const fill = new THREE.DirectionalLight(0xd8e4f0, 1.0);
     fill.position.set(-1.5, 0.8, 2.6);
     scene.add(hemi, key, rim, fill);
 
-    // Authentic armorer workbench slab + rubber schematic mat + concrete back wall
+    // Authentic armorer workbench slab + rubber schematic mat + dark steel pegboard slatwall backdrop
     const benchGroup = new THREE.Group();
     benchGroup.position.y = -0.255;
 
@@ -102,20 +106,59 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
     matSurface.position.y = 0.004;
     benchGroup.add(matSurface);
 
-    // Subtle dark concrete wall backdrop behind the bench
+    // Dark powder-coated steel armory pegboard backdrop with mounting rail & subtle overhead LED strip
     const backWall = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.2, 2.6),
-      textures.getSurfaceMaterial('concrete')
+      new THREE.PlaneGeometry(4.2, 2.4),
+      textures.getArmoryPegboardMaterial()
     );
-    backWall.position.set(0, 1.0, -0.72);
+    backWall.position.set(0, 0.95, -0.68);
     benchGroup.add(backWall);
 
-    // Brushed steel gunsmith bench block & 3 loose 5.56 NATO brass cartridges
     const steelMat = textures.getWeaponMetalMaterial('stainless');
+    const railBar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.032, 0.025), steelMat);
+    railBar.position.set(0, 0.56, -0.66);
+    const ledHousing = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 0.032, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.45, metalness: 0.8 })
+    );
+    ledHousing.position.set(0, 0.82, -0.45);
+    const ledTube = new THREE.Mesh(
+      new THREE.BoxGeometry(1.08, 0.012, 0.028),
+      new THREE.MeshBasicMaterial({ color: 0xfff1d6 })
+    );
+    ledTube.position.set(0, 0.802, -0.45);
+    const ledGlow = new THREE.PointLight(0xffecd0, 1.35, 3.2, 2);
+    ledGlow.position.set(0, 0.72, -0.42);
+    // Wall-mounted steel pegboard hooks + hung spare suppressor & caliper silhouette
+    for (const hx of [-0.52, -0.34, 0.38, 0.56]) {
+      const hookBack = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.044, 0.012), steelMat);
+      hookBack.position.set(hx, 0.56, -0.648);
+      const hookPeg = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.068, 8), steelMat);
+      hookPeg.rotation.x = Math.PI / 2;
+      hookPeg.position.set(hx, 0.548, -0.62);
+      benchGroup.add(hookBack, hookPeg);
+    }
+    const spareCan = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.019, 0.019, 0.165, 14),
+      textures.getWeaponMetalMaterial('parkerized')
+    );
+    spareCan.rotation.z = Math.PI / 2;
+    spareCan.position.set(-0.43, 0.558, -0.618);
+    benchGroup.add(railBar, ledHousing, ledTube, ledGlow, spareCan);
+
+    // Brushed steel gunsmith bench block, spare 30rd PMAG & 3 loose 5.56 NATO brass cartridges
     const gaugeBlock = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.022, 0.065), steelMat);
     gaugeBlock.position.set(-0.46, 0.019, 0.16);
     gaugeBlock.rotation.y = 0.22;
     benchGroup.add(gaugeBlock);
+
+    const spareMag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.032, 0.14, 0.066),
+      new THREE.MeshStandardMaterial({ color: 0x1e2126, roughness: 0.82, metalness: 0.1 })
+    );
+    spareMag.position.set(-0.34, 0.078, -0.18);
+    spareMag.rotation.set(0, 0.35, -0.06);
+    benchGroup.add(spareMag);
 
     const brassMat = new THREE.MeshStandardMaterial({ color: 0xc8a454, roughness: 0.24, metalness: 0.92 });
     const copperMat = new THREE.MeshStandardMaterial({ color: 0xb87442, roughness: 0.28, metalness: 0.88 });
