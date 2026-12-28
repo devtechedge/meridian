@@ -538,8 +538,13 @@ export interface GameHUDState {
   rangeStats: RangeStatsHUD | null;
   isSniperScoped: boolean;
   holdingBreath: boolean;
+  barrelObstructed: { sx: number; sy: number } | null;
+  concussionAlpha: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   fps: number;
+  frameTimeMs: number;
+  drawCalls: number;
+  activeParticles: number;
   snapshotTime: number;
 }
 
@@ -579,6 +584,7 @@ export interface UserSettings {
   masterVolume: number; // 0..1
   sfxVolume: number; // 0..1
   voiceCallouts: boolean;
+  showTelemetry: boolean;
 }
 
 export interface CareerStats {

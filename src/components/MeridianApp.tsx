@@ -306,6 +306,7 @@ export function MeridianApp() {
       {(screen === 'playing' || screen === 'paused') && hud && !hud.killcam?.active && (
         <GameHUD
           hud={hud}
+          showTelemetry={profile.settings.showTelemetry}
           onTriggerStreak={(id: ScorestreakId) => engineRef.current?.triggerScorestreak(id)}
           onToggleCamera={() => engineRef.current?.toggleCameraMode()}
           onResumePointerLock={() => engineRef.current?.requestPointerLockSafe()}

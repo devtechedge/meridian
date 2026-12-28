@@ -1,15 +1,32 @@
-import { MaterialSurface, WeaponClass } from '../types';
+import { MaterialSurface, Vec3, WeaponClass } from '../types';
 
+/**
+ * Spatial procedural Web Audio synthesizer with:
+ * - Dual procedural stereo convolution reverbs (interior concrete slapback / exterior port canyon)
+ * - True HRTF 3D spatialization + distance air-absorption low-pass filters
+ * - Speed-of-sound delayed distant explosions & post-blast concussion ducking + tinnitus ring
+ * - Supersonic bullet whiz Doppler crack, staggered brass casing bounce foley, cloth rustle,
+ *   radio squelch bursts, surface-matched wet/dry footsteps, and low-HP heartbeat pulse.
+ */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
+  private concussionLP: BiquadFilterNode | null = null;
+  private interiorReverb: ConvolverNode | null = null;
+  private exteriorReverb: ConvolverNode | null = null;
+  private interiorWetGain: GainNode | null = null;
+  private exteriorWetGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private stormNode: AudioBufferSourceNode | null = null;
   private stormGain: GainNode | null = null;
+  private tinnitusOsc: OscillatorNode | null = null;
+  private tinnitusGain: GainNode | null = null;
   private masterVolume = 0.72;
   private sfxVolume = 0.85;
   private voiceEnabled = true;
+  private heartAccum = 0;
+  private concussionTimer = 0;
 
   public unlock(): void {
     if (typeof window === 'undefined') return;
@@ -20,11 +37,46 @@ export class SoundEngine {
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
         this.sfxGain = this.ctx.createGain();
+        this.concussionLP = this.ctx.createBiquadFilter();
+        this.concussionLP.type = 'lowpass';
+        this.concussionLP.frequency.value = 19500;
+        this.concussionLP.Q.value = 0.65;
+
         this.masterGain.gain.value = this.masterVolume;
         this.sfxGain.gain.value = this.sfxVolume;
-        this.sfxGain.connect(this.masterGain);
+
+        // Dual procedural stereo convolution reverbs
+        this.interiorReverb = this.ctx.createConvolver();
+        this.interiorReverb.buffer = this.buildImpulseResponse(0.42, 3.8, true);
+        this.interiorWetGain = this.ctx.createGain();
+        this.interiorWetGain.gain.value = 0.08;
+
+        this.exteriorReverb = this.ctx.createConvolver();
+        this.exteriorReverb.buffer = this.buildImpulseResponse(1.18, 2.7, false);
+        this.exteriorWetGain = this.ctx.createGain();
+        this.exteriorWetGain.gain.value = 0.22;
+
+        this.sfxGain.connect(this.concussionLP);
+        this.sfxGain.connect(this.interiorReverb);
+        this.sfxGain.connect(this.exteriorReverb);
+        this.interiorReverb.connect(this.interiorWetGain);
+        this.exteriorReverb.connect(this.exteriorWetGain);
+        this.interiorWetGain.connect(this.concussionLP);
+        this.exteriorWetGain.connect(this.concussionLP);
+
+        this.concussionLP.connect(this.masterGain);
         this.masterGain.connect(this.ctx.destination);
         this.createNoiseBuffer();
+
+        // Persistent silent tinnitus ring node modulated on close blasts
+        this.tinnitusOsc = this.ctx.createOscillator();
+        this.tinnitusOsc.type = 'sine';
+        this.tinnitusOsc.frequency.value = 4680;
+        this.tinnitusGain = this.ctx.createGain();
+        this.tinnitusGain.gain.value = 0;
+        this.tinnitusOsc.connect(this.tinnitusGain);
+        this.tinnitusGain.connect(this.masterGain);
+        this.tinnitusOsc.start();
       }
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
@@ -46,6 +98,28 @@ export class SoundEngine {
     }
   }
 
+  private buildImpulseResponse(durationSec: number, decay: number, indoor: boolean): AudioBuffer {
+    const ctx = this.ctx!;
+    const sr = ctx.sampleRate;
+    const len = Math.floor(sr * durationSec);
+    const ir = ctx.createBuffer(2, len, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = ir.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        let sample = (Math.random() * 2 - 1) * Math.pow(1 - t, decay);
+        // Subtle early reflection slap taps for concrete interiors / container walls
+        if (indoor && (i === Math.floor(sr * 0.018) || i === Math.floor(sr * 0.036))) {
+          sample += (ch === 0 ? 0.45 : -0.35);
+        } else if (!indoor && i === Math.floor(sr * 0.14)) {
+          sample += 0.25;
+        }
+        data[i] = sample;
+      }
+    }
+    return ir;
+  }
+
   private createNoiseBuffer(): void {
     if (!this.ctx) return;
     const sampleRate = this.ctx.sampleRate;
@@ -58,86 +132,257 @@ export class SoundEngine {
     this.noiseBuffer = buffer;
   }
 
+  public updateListener(pos: Vec3, forward: Vec3, up: Vec3 = { x: 0, y: 1, z: 0 }): void {
+    if (!this.ctx) return;
+    const l = this.ctx.listener;
+    if (l.positionX) {
+      l.positionX.value = pos.x;
+      l.positionY.value = pos.y;
+      l.positionZ.value = pos.z;
+      l.forwardX.value = forward.x;
+      l.forwardY.value = forward.y;
+      l.forwardZ.value = forward.z;
+      l.upX.value = up.x;
+      l.upY.value = up.y;
+      l.upZ.value = up.z;
+    } else if (typeof l.setPosition === 'function') {
+      l.setPosition(pos.x, pos.y, pos.z);
+      l.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z);
+    }
+  }
+
+  public setEnvironmentBlend(indoor: boolean): void {
+    if (!this.ctx || !this.interiorWetGain || !this.exteriorWetGain) return;
+    const now = this.ctx.currentTime;
+    this.interiorWetGain.gain.setTargetAtTime(indoor ? 0.34 : 0.05, now, 0.2);
+    this.exteriorWetGain.gain.setTargetAtTime(indoor ? 0.06 : 0.24, now, 0.2);
+  }
+
+  private makePanner(worldPos?: Vec3): AudioNode | null {
+    if (!this.ctx || !this.sfxGain) return null;
+    if (!worldPos) return this.sfxGain;
+    try {
+      const p = this.ctx.createPanner();
+      p.panningModel = 'HRTF';
+      p.distanceModel = 'inverse';
+      p.refDistance = 4.5;
+      p.maxDistance = 85;
+      p.rolloffFactor = 1.15;
+      p.positionX.value = worldPos.x;
+      p.positionY.value = worldPos.y;
+      p.positionZ.value = worldPos.z;
+      p.connect(this.sfxGain);
+      return p;
+    } catch {
+      return this.sfxGain;
+    }
+  }
+
+  public triggerConcussion(intensity = 0.75): void {
+    if (!this.ctx || !this.concussionLP || !this.tinnitusGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const amt = Math.max(0.2, Math.min(1, intensity));
+    this.concussionTimer = Math.max(this.concussionTimer, 2.2 * amt);
+    this.concussionLP.frequency.cancelScheduledValues(now);
+    this.concussionLP.frequency.setValueAtTime(340, now);
+    this.concussionLP.frequency.exponentialRampToValueAtTime(19500, now + 2.8 * amt);
+    this.tinnitusGain.gain.cancelScheduledValues(now);
+    this.tinnitusGain.gain.setValueAtTime(0.08 * amt, now);
+    this.tinnitusGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.9 * amt);
+  }
+
+  public updateStress(dt: number, lowHpRatio: number, holdingBreath: boolean): void {
+    if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    if (this.concussionTimer > 0) this.concussionTimer = Math.max(0, this.concussionTimer - dt);
+    const stress = Math.max(lowHpRatio, holdingBreath ? 0.35 : 0);
+    if (stress < 0.25) {
+      this.heartAccum = 0;
+      return;
+    }
+    const interval = Math.max(0.46, 0.92 - stress * 0.42);
+    this.heartAccum += dt;
+    if (this.heartAccum >= interval) {
+      this.heartAccum = 0;
+      const now = this.ctx.currentTime;
+      for (const offset of [0, 0.17]) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(offset === 0 ? 58 : 49, now + offset);
+        osc.frequency.exponentialRampToValueAtTime(28, now + offset + 0.14);
+        const peak = (offset === 0 ? 0.18 : 0.12) * stress;
+        g.gain.setValueAtTime(peak, now + offset);
+        g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.16);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.18);
+      }
+    }
+  }
+
   public playGunshot(
     weaponClass: WeaponClass,
     suppressed: boolean,
     indoor: boolean,
-    distanceFactor = 1.0
+    distanceFactor = 1.0,
+    worldPos?: Vec3
   ): void {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const vol = Math.max(0.05, Math.min(1, distanceFactor));
-    const jitter = 0.94 + Math.random() * 0.12;
+    const jitter = 0.93 + Math.random() * 0.14;
+    const dest = this.makePanner(worldPos) ?? this.sfxGain;
+    // Distance air-absorption low-pass for distant shots
+    const airLP = this.ctx.createBiquadFilter();
+    airLP.type = 'lowpass';
+    airLP.frequency.value = 1800 + vol * 16500;
+    airLP.connect(dest);
 
-    // 1. Sub punch oscillator
+    // 1. Sub punch + mechanical chamber thump
     const osc = this.ctx.createOscillator();
     const oscGain = this.ctx.createGain();
     const baseFreq =
       weaponClass === 'SG'
-        ? 110
+        ? 105
         : weaponClass === 'SR'
-          ? 125
+          ? 122
           : weaponClass === 'LMG'
-            ? 145
+            ? 142
             : weaponClass === 'SMG'
-              ? 195
+              ? 198
               : weaponClass === 'PISTOL'
-                ? 210
-                : 155;
+                ? 216
+                : 158;
     osc.type = suppressed ? 'sine' : 'triangle';
     osc.frequency.setValueAtTime(baseFreq * jitter, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + (weaponClass === 'SR' ? 0.18 : 0.09));
-    oscGain.gain.setValueAtTime((suppressed ? 0.22 : weaponClass === 'SG' || weaponClass === 'SR' ? 0.58 : 0.4) * vol, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, now + (weaponClass === 'SR' ? 0.22 : 0.11));
+    osc.frequency.exponentialRampToValueAtTime(32, now + (weaponClass === 'SR' ? 0.19 : 0.095));
+    oscGain.gain.setValueAtTime((suppressed ? 0.24 : weaponClass === 'SG' || weaponClass === 'SR' ? 0.6 : 0.42) * vol, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + (weaponClass === 'SR' ? 0.23 : 0.12));
     osc.connect(oscGain);
-    oscGain.connect(this.sfxGain);
+    oscGain.connect(airLP);
     osc.start(now);
-    osc.stop(now + 0.24);
+    osc.stop(now + 0.25);
 
-    // 2. Filtered noise crack
+    // 2. Filtered noise supersonic muzzle crack
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = suppressed ? 'lowpass' : 'bandpass';
     filter.frequency.value = suppressed
-      ? 950 * jitter
-      : (weaponClass === 'SG' ? 1100 : weaponClass === 'SMG' ? 2300 : 1700) * jitter;
-    filter.Q.value = suppressed ? 1.2 : 0.7;
+      ? 920 * jitter
+      : (weaponClass === 'SG' ? 1050 : weaponClass === 'SMG' ? 2380 : 1750) * jitter;
+    filter.Q.value = suppressed ? 1.2 : 0.68;
 
     const nGain = this.ctx.createGain();
-    const tailDur = suppressed ? 0.08 : weaponClass === 'SR' ? 0.34 : weaponClass === 'SG' ? 0.28 : indoor ? 0.22 : 0.14;
-    nGain.gain.setValueAtTime((suppressed ? 0.18 : weaponClass === 'SG' ? 0.55 : 0.38) * vol, now);
+    const tailDur = suppressed ? 0.085 : weaponClass === 'SR' ? 0.36 : weaponClass === 'SG' ? 0.29 : indoor ? 0.22 : 0.14;
+    nGain.gain.setValueAtTime((suppressed ? 0.18 : weaponClass === 'SG' ? 0.56 : 0.4) * vol, now);
     nGain.gain.exponentialRampToValueAtTime(0.001, now + tailDur);
 
     noise.connect(filter);
     filter.connect(nGain);
-    nGain.connect(this.sfxGain);
+    nGain.connect(airLP);
     noise.start(now);
     noise.stop(now + tailDur + 0.02);
 
-    // 3. Indoor slapback tail
-    if (indoor && !suppressed && distanceFactor > 0.35) {
+    // 3. Crisp mechanical bolt carrier clack on first-person shots
+    if (distanceFactor > 0.9) {
+      const bolt = this.ctx.createOscillator();
+      const bGain = this.ctx.createGain();
+      bolt.type = 'square';
+      bolt.frequency.setValueAtTime(980 * jitter, now + 0.032);
+      bolt.frequency.exponentialRampToValueAtTime(420, now + 0.056);
+      bGain.gain.setValueAtTime(0.045, now + 0.032);
+      bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      bolt.connect(bGain);
+      bGain.connect(this.sfxGain);
+      bolt.start(now + 0.032);
+      bolt.stop(now + 0.065);
+    }
+
+    // 4. Indoor concrete slapback tail
+    if (indoor && !suppressed && distanceFactor > 0.3) {
       const slap = this.ctx.createBufferSource();
       slap.buffer = this.noiseBuffer;
       const sFilter = this.ctx.createBiquadFilter();
       sFilter.type = 'lowpass';
-      sFilter.frequency.value = 680;
+      sFilter.frequency.value = 640;
       const sGain = this.ctx.createGain();
-      sGain.gain.setValueAtTime(0.001, now + 0.05);
-      sGain.gain.linearRampToValueAtTime(0.11 * vol, now + 0.07);
-      sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      sGain.gain.setValueAtTime(0.001, now + 0.048);
+      sGain.gain.linearRampToValueAtTime(0.12 * vol, now + 0.07);
+      sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
       slap.connect(sFilter);
       sFilter.connect(sGain);
-      sGain.connect(this.sfxGain);
-      slap.start(now + 0.05);
-      slap.stop(now + 0.34);
+      sGain.connect(airLP);
+      slap.start(now + 0.048);
+      slap.stop(now + 0.36);
     }
+  }
+
+  public playBulletWhiz(proximity = 0.7, worldPos?: Vec3): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.15, Math.min(1, proximity));
+    const dest = this.makePanner(worldPos) ?? this.sfxGain;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(4200, now);
+    bp.frequency.exponentialRampToValueAtTime(680, now + 0.14);
+    bp.Q.value = 2.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24 * vol, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    noise.connect(bp);
+    bp.connect(g);
+    g.connect(dest);
+    noise.start(now);
+    noise.stop(now + 0.16);
+  }
+
+  public playCasingClink(surface: MaterialSurface = 'concrete', delaySec = 0.42): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime + delaySec;
+    const baseFreq = surface === 'metal' ? 4200 : surface === 'wood' ? 1900 : 3100;
+    for (let bounce = 0; bounce < 2; bounce++) {
+      const t = now + bounce * 0.11;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq * (0.94 + Math.random() * 0.14) * (bounce === 0 ? 1 : 0.92), t);
+      g.gain.setValueAtTime(bounce === 0 ? 0.045 : 0.022, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.048);
+    }
+  }
+
+  public playClothRustle(strength = 0.04): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1100, now);
+    bp.Q.value = 0.9;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(strength, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    n.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    n.start(now);
+    n.stop(now + 0.13);
   }
 
   public playHitmarker(kind: 'hit' | 'kill' | 'headshot' | 'armor'): void {
     if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     if (kind === 'headshot') {
@@ -197,57 +442,70 @@ export class SoundEngine {
     osc.stop(now + 0.1);
   }
 
-  public playFootstep(surface: MaterialSurface, sprinting: boolean): void {
+  public playFootstep(surface: MaterialSurface, sprinting: boolean, wet = false): void {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.value =
-      surface === 'metal' ? 1400 : surface === 'wood' ? 520 : surface === 'tile' ? 920 : 380;
-    filter.Q.value = surface === 'metal' ? 3.2 : 1.1;
+    filter.frequency.value = wet
+      ? 1850
+      : surface === 'glass'
+        ? 2900
+        : surface === 'asphalt'
+          ? 640
+          : surface === 'metal'
+            ? 1420
+            : surface === 'wood'
+              ? 520
+              : surface === 'tile'
+                ? 920
+                : 390;
+    filter.Q.value = wet ? 1.8 : surface === 'metal' ? 3.2 : 1.1;
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(sprinting ? 0.095 : 0.05, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    gain.gain.setValueAtTime((sprinting ? 0.1 : 0.052) * (wet ? 1.25 : 1), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (wet ? 0.095 : 0.068));
     noise.connect(filter);
     filter.connect(gain);
     gain.connect(this.sfxGain);
     noise.start(now);
-    noise.stop(now + 0.07);
+    noise.stop(now + 0.11);
   }
 
-  public playExplosion(distanceFactor = 1.0): void {
+  public playExplosion(distanceFactor = 1.0, worldPos?: Vec3): void {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime;
+    const delay = Math.max(0, (1 - Math.max(0, Math.min(1, distanceFactor))) * 0.22);
+    const now = this.ctx.currentTime + delay;
     const vol = Math.max(0.1, Math.min(1, distanceFactor));
+    const dest = this.makePanner(worldPos) ?? this.sfxGain;
 
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(620, now);
-    lp.frequency.exponentialRampToValueAtTime(95, now + 0.9);
+    lp.frequency.setValueAtTime(620 * (0.45 + vol * 0.55), now);
+    lp.frequency.exponentialRampToValueAtTime(85, now + 0.95);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.75 * vol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
     noise.connect(lp);
     lp.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(dest);
     noise.start(now);
-    noise.stop(now + 1.1);
+    noise.stop(now + 1.15);
 
     const boom = this.ctx.createOscillator();
     const bg = this.ctx.createGain();
     boom.type = 'sine';
     boom.frequency.setValueAtTime(88, now);
-    boom.frequency.exponentialRampToValueAtTime(24, now + 0.55);
-    bg.gain.setValueAtTime(0.65 * vol, now);
-    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    boom.frequency.exponentialRampToValueAtTime(22, now + 0.58);
+    bg.gain.setValueAtTime(0.68 * vol, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
     boom.connect(bg);
-    bg.connect(this.sfxGain);
+    bg.connect(dest);
     boom.start(now);
-    boom.stop(now + 0.62);
+    boom.stop(now + 0.64);
   }
 
   public playGlassShatter(): void {
@@ -355,6 +613,24 @@ export class SoundEngine {
   public speakCallout(text: string): void {
     if (!this.voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
+      // Short radio squelch burst before tactical comms
+      if (this.ctx && this.sfxGain && this.noiseBuffer && this.ctx.state === 'running') {
+        const now = this.ctx.currentTime;
+        const sq = this.ctx.createBufferSource();
+        sq.buffer = this.noiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1850;
+        bp.Q.value = 2.8;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.065, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+        sq.connect(bp);
+        bp.connect(g);
+        g.connect(this.sfxGain);
+        sq.start(now);
+        sq.stop(now + 0.08);
+      }
       const utter = new SpeechSynthesisUtterance(text);
       utter.rate = 1.15;
       utter.pitch = 0.85;
@@ -368,6 +644,15 @@ export class SoundEngine {
 
   public dispose(): void {
     this.stopStormBed();
+    if (this.tinnitusOsc) {
+      try {
+        this.tinnitusOsc.stop();
+        this.tinnitusOsc.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.tinnitusOsc = null;
+    }
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

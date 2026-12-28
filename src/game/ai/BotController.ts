@@ -10,6 +10,8 @@ export interface DifficultyConfig {
   hearingRadius: number;
   hpBonus: number;
   aimSpeed: number;
+  recoilBloomPerShot: number;
+  peekLeanChance: number;
 }
 
 export const BOT_DIFFICULTIES: Record<BotDifficulty, DifficultyConfig> = {
@@ -23,6 +25,8 @@ export const BOT_DIFFICULTIES: Record<BotDifficulty, DifficultyConfig> = {
     hearingRadius: 12,
     hpBonus: 0,
     aimSpeed: 3.5,
+    recoilBloomPerShot: 0.85,
+    peekLeanChance: 0.15,
   },
   regular: {
     reactionSec: 0.45,
@@ -34,6 +38,8 @@ export const BOT_DIFFICULTIES: Record<BotDifficulty, DifficultyConfig> = {
     hearingRadius: 18,
     hpBonus: 0,
     aimSpeed: 5.5,
+    recoilBloomPerShot: 0.6,
+    peekLeanChance: 0.3,
   },
   veteran: {
     reactionSec: 0.28,
@@ -45,6 +51,8 @@ export const BOT_DIFFICULTIES: Record<BotDifficulty, DifficultyConfig> = {
     hearingRadius: 24,
     hpBonus: 10,
     aimSpeed: 8.5,
+    recoilBloomPerShot: 0.4,
+    peekLeanChance: 0.48,
   },
   apex: {
     reactionSec: 0.16,
@@ -56,6 +64,8 @@ export const BOT_DIFFICULTIES: Record<BotDifficulty, DifficultyConfig> = {
     hearingRadius: 30,
     hpBonus: 20,
     aimSpeed: 11.5,
+    recoilBloomPerShot: 0.25,
+    peekLeanChance: 0.65,
   },
 };
 

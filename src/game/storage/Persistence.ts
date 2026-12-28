@@ -14,6 +14,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   masterVolume: 0.72,
   sfxVolume: 0.85,
   voiceCallouts: true,
+  showTelemetry: false,
 };
 
 export function createDefaultProfile(): SavedProfile {

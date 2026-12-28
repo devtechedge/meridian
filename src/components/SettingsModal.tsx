@@ -166,7 +166,7 @@ export function SettingsModal({ visible, settings, onChange, onClose }: Settings
           </label>
 
           {/* Toggles */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
             <button
               type="button"
               onClick={() => set('invertY', !settings.invertY)}
@@ -199,6 +199,17 @@ export function SettingsModal({ visible, settings, onChange, onClose }: Settings
               }`}
             >
               Voice Cues: {settings.voiceCallouts ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              onClick={() => set('showTelemetry', !settings.showTelemetry)}
+              className={`py-2 px-3 text-xs font-mono-num border cursor-pointer ${
+                settings.showTelemetry
+                  ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                  : 'bg-slate-900 border-white/10 text-slate-400'
+              }`}
+            >
+              Telemetry: {settings.showTelemetry ? 'ON' : 'OFF'}
             </button>
           </div>
         </div>

@@ -15,6 +15,7 @@ import { MinimapCanvas } from './MinimapCanvas';
 
 interface GameHUDProps {
   hud: GameHUDState;
+  showTelemetry?: boolean;
   onTriggerStreak: (id: ScorestreakId) => void;
   onToggleCamera: () => void;
   onResumePointerLock: () => void;
@@ -38,6 +39,7 @@ function getHeadingLabel(yawRad: number): string {
 
 export function GameHUD({
   hud,
+  showTelemetry = false,
   onTriggerStreak,
   onToggleCamera,
   onResumePointerLock,
@@ -79,6 +81,18 @@ export function GameHUD({
         />
       )}
 
+      {/* Concussion peripheral blast haze */}
+      {hud.concussionAlpha > 0.02 && (
+        <div
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            opacity: hud.concussionAlpha * 0.72,
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(255,244,214,0.08) 28%, rgba(245,158,11,0.34) 72%, rgba(9,12,17,0.82) 100%)',
+          }}
+        />
+      )}
+
       {/* High Alert / Perimeter Pulse edge warning */}
       {hud.highAlertDir !== null && (
         <div
@@ -91,12 +105,17 @@ export function GameHUD({
         />
       )}
 
-      {/* Bodycam lens timestamp & frame */}
+      {/* Bodycam lens timestamp & corner mount brackets */}
       {hud.cameraMode === 'BODYCAM' && (
         <div className="fixed inset-0 pointer-events-none bodycam-lines">
-          <div className="absolute inset-0" style={{ boxShadow: 'inset 0 0 110px rgba(0,0,0,0.72)' }} />
-          <div className="absolute top-5 left-44 font-mono-num text-[11px] tracking-widest text-amber-400/90 bg-black/70 px-2.5 py-1 border border-amber-500/35">
-            REC · STATIC-CAM // 2041-12-28 · {formatClock(hud.matchElapsedSec)}
+          <div className="absolute inset-0" style={{ boxShadow: 'inset 0 0 115px rgba(0,0,0,0.78)' }} />
+          <div className="absolute top-4 left-4 w-7 h-7 border-t-2 border-l-2 border-white/40" />
+          <div className="absolute top-4 right-4 w-7 h-7 border-t-2 border-r-2 border-white/40" />
+          <div className="absolute bottom-4 left-4 w-7 h-7 border-b-2 border-l-2 border-white/40" />
+          <div className="absolute bottom-4 right-4 w-7 h-7 border-b-2 border-r-2 border-white/40" />
+          <div className="absolute top-6 right-7 flex items-center gap-2 font-mono-num text-[11px] tracking-widest text-amber-300/95 bg-black/75 px-2.5 py-1 border border-amber-500/40">
+            <span className="w-2 h-2 rounded-full bg-red-500" />
+            REC · AXON-4K // 2041-12-28 · {formatClock(hud.matchElapsedSec)}
           </div>
         </div>
       )}
@@ -114,18 +133,40 @@ export function GameHUD({
         </div>
       )}
 
-      {/* Variable Sniper Scope Overlay */}
+      {/* Variable Sniper Scope Overlay with mil-dot stadia lines & duplex posts */}
       {hud.isSniperScoped && (
-        <div className="fixed inset-0 pointer-events-none flex items-center justify-center bg-black/65">
+        <div className="fixed inset-0 pointer-events-none flex items-center justify-center bg-black/70">
           <div
-            className="w-[74vh] h-[74vh] rounded-full border-4 border-black relative"
-            style={{ boxShadow: '0 0 0 9999px rgba(0,0,0,0.92)' }}
+            className="w-[74vh] h-[74vh] rounded-full border-4 border-black relative overflow-hidden"
+            style={{ boxShadow: '0 0 0 9999px rgba(0,0,0,0.94)' }}
           >
-            <div className="absolute inset-x-0 top-1/2 h-[1px] bg-cyan-300/85" />
-            <div className="absolute inset-y-0 left-1/2 w-[1px] bg-cyan-300/85" />
-            <div className="absolute left-1/2 top-1/2 w-2 h-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-400" />
-            <div className="absolute bottom-10 left-1/2 -translate-x-1/2 font-mono-num text-xs text-cyan-300/90">
-              {hud.holdingBreath ? 'BREATH STEADY' : 'HOLD SHIFT TO STEADY'}
+            {/* Thin illuminated crosshairs */}
+            <div className="absolute inset-x-0 top-1/2 h-[1px] bg-cyan-200/85" />
+            <div className="absolute inset-y-0 left-1/2 w-[1px] bg-cyan-200/85" />
+            {/* Duplex outer heavy posts */}
+            <div className="absolute left-0 top-1/2 w-[26%] h-[3px] -translate-y-1/2 bg-black/95" />
+            <div className="absolute right-0 top-1/2 w-[26%] h-[3px] -translate-y-1/2 bg-black/95" />
+            <div className="absolute left-1/2 bottom-0 h-[26%] w-[3px] -translate-x-1/2 bg-black/95" />
+            {/* Mil-dot elevation & windage hash marks */}
+            {[1, 2, 3, 4].map((step) => (
+              <div key={`v-${step}`}>
+                <div
+                  className="absolute left-1/2 -translate-x-1/2 w-3 h-[1px] bg-cyan-200/85"
+                  style={{ top: `calc(50% + ${step * 5.5}%)` }}
+                />
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 h-3 w-[1px] bg-cyan-200/85"
+                  style={{ left: `calc(50% + ${step * 5.5}%)` }}
+                />
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 h-3 w-[1px] bg-cyan-200/85"
+                  style={{ left: `calc(50% - ${step * 5.5}%)` }}
+                />
+              </div>
+            ))}
+            <div className="absolute left-1/2 top-1/2 w-1.5 h-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-400" />
+            <div className="absolute bottom-10 left-1/2 -translate-x-1/2 font-mono-num text-[11px] tracking-widest text-cyan-300/90">
+              {hud.holdingBreath ? 'BREATH LOCKED' : 'HOLD SHIFT · STEADY'}
             </div>
           </div>
         </div>
@@ -237,6 +278,26 @@ export function GameHUD({
               />
             </div>
           )}
+        </div>
+      )}
+
+      {/* TPP Barrel-Obstruction Parallax Indicator */}
+      {hud.barrelObstructed && hud.cameraMode === 'TPP' && hud.phase === 'live' && (
+        <div
+          className="fixed -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+          style={{ left: `${hud.barrelObstructed.sx * 100}%`, top: `${hud.barrelObstructed.sy * 100}%` }}
+        >
+          <div className="w-3 h-3 rounded-full border border-red-400 bg-red-500/35" />
+        </div>
+      )}
+
+      {/* Optional live performance telemetry strip (Settings -> Telemetry) */}
+      {showTelemetry && (
+        <div className="fixed bottom-1.5 left-1/2 -translate-x-1/2 pointer-events-none bg-black/65 border border-white/15 px-3 py-0.5 font-mono-num text-[10px] tracking-widest text-slate-300 flex items-center gap-3">
+          <span>{hud.fps} FPS</span>
+          <span>{hud.frameTimeMs.toFixed(1)} ms</span>
+          <span>DRAW {hud.drawCalls}</span>
+          <span>FX {hud.activeParticles}</span>
         </div>
       )}
 
