@@ -65,7 +65,7 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
     el.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x090d14);
+    scene.background = new THREE.Color(0x16191e);
 
     const textures = new TextureFactory(renderer.capabilities.getMaxAnisotropy());
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -74,44 +74,76 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
     scene.environment = envRT.texture;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0xbde2ff, 0x2a313c, 1.35);
-    const key = new THREE.DirectionalLight(0xffe6c2, 3.0);
-    key.position.set(2.4, 2.2, 3.4);
-    const rim = new THREE.DirectionalLight(0x52c8fa, 1.75);
-    rim.position.set(-2.6, 2.0, -2.4);
-    const fill = new THREE.DirectionalLight(0xdbeafe, 1.35);
-    fill.position.set(-1.6, 0.9, 2.8);
+    // Realistic armorer lighting: warm tungsten overhead lamp + cool daylight window fill
+    const hemi = new THREE.HemisphereLight(0xc2d4e6, 0x312b24, 1.15);
+    const key = new THREE.DirectionalLight(0xffe1b5, 3.2);
+    key.position.set(1.8, 2.8, 2.4);
+    const rim = new THREE.DirectionalLight(0x9fc2e6, 1.25);
+    rim.position.set(-2.8, 1.9, -2.0);
+    const fill = new THREE.DirectionalLight(0xd8e4f0, 0.95);
+    fill.position.set(-1.5, 0.8, 2.6);
     scene.add(hemi, key, rim, fill);
 
-    // Machined armorer turntable pedestal with brushed steel rim & subtle radial ticks
-    const pedGroup = new THREE.Group();
-    pedGroup.position.y = -0.26;
-    const ped = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.55, 0.62, 0.035, 48),
-      new THREE.MeshStandardMaterial({ color: 0x10161e, roughness: 0.68, metalness: 0.32 })
+    // Authentic armorer workbench slab + rubber schematic mat + concrete back wall
+    const benchGroup = new THREE.Group();
+    benchGroup.position.y = -0.255;
+
+    const benchSlab = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 0.06, 1.4),
+      textures.getSurfaceMaterial('wood')
     );
-    const rimRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.555, 0.009, 10, 64),
-      new THREE.MeshStandardMaterial({ color: 0x8ea0b2, roughness: 0.24, metalness: 0.92 })
+    benchSlab.position.y = -0.03;
+    benchGroup.add(benchSlab);
+
+    const matSurface = new THREE.Mesh(
+      new THREE.BoxGeometry(1.42, 0.008, 0.68),
+      textures.getWorkbenchMatMaterial()
     );
-    rimRing.rotation.x = Math.PI / 2;
-    rimRing.position.y = 0.017;
-    const innerRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.37, 0.382, 48),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.38, side: THREE.DoubleSide })
+    matSurface.position.y = 0.004;
+    benchGroup.add(matSurface);
+
+    // Subtle dark concrete wall backdrop behind the bench
+    const backWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.2, 2.6),
+      textures.getSurfaceMaterial('concrete')
     );
-    innerRing.rotation.x = -Math.PI / 2;
-    innerRing.position.y = 0.019;
-    const tickMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45 });
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.002, i % 3 === 0 ? 0.06 : 0.032), tickMat);
-      tick.position.set(Math.sin(a) * 0.46, 0.019, Math.cos(a) * 0.46);
-      tick.rotation.y = a;
-      pedGroup.add(tick);
+    backWall.position.set(0, 1.0, -0.72);
+    benchGroup.add(backWall);
+
+    // Brushed steel gunsmith bench block & 3 loose 5.56 NATO brass cartridges
+    const steelMat = textures.getWeaponMetalMaterial('stainless');
+    const gaugeBlock = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.022, 0.065), steelMat);
+    gaugeBlock.position.set(-0.46, 0.019, 0.16);
+    gaugeBlock.rotation.y = 0.22;
+    benchGroup.add(gaugeBlock);
+
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xc8a454, roughness: 0.24, metalness: 0.92 });
+    const copperMat = new THREE.MeshStandardMaterial({ color: 0xb87442, roughness: 0.28, metalness: 0.88 });
+    for (let i = 0; i < 3; i++) {
+      const round = new THREE.Group();
+      const caseMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.0048, 0.0048, 0.044, 10), brassMat);
+      const tipMesh = new THREE.Mesh(new THREE.ConeGeometry(0.0046, 0.016, 10), copperMat);
+      tipMesh.position.y = 0.03;
+      round.add(caseMesh, tipMesh);
+      if (i === 0) {
+        round.position.set(0.46, 0.031, 0.16);
+      } else {
+        round.position.set(0.42 + i * 0.038, 0.013, 0.2);
+        round.rotation.set(Math.PI / 2, 0.35 * i, 0.25);
+      }
+      benchGroup.add(round);
     }
-    pedGroup.add(ped, rimRing, innerRing);
-    scene.add(pedGroup);
+
+    // Contact shadow beneath the rifle on the rubber mat
+    const rifleAo = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 0.22),
+      textures.getContactShadowMaterial()
+    );
+    rifleAo.rotation.x = -Math.PI / 2;
+    rifleAo.position.set(0, 0.011, 0);
+    benchGroup.add(rifleAo);
+
+    scene.add(benchGroup);
 
     const camera = new THREE.PerspectiveCamera(40, w / h, 0.05, 20);
     const weaponHolder = new THREE.Group();

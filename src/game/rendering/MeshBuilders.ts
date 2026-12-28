@@ -46,7 +46,7 @@ export interface ViewmodelRig {
   leftArmMesh: THREE.Group;
   rightArmMesh: THREE.Group;
   weaponRig: WeaponMeshRig | null;
-  muzzleFlash: THREE.Mesh;
+  muzzleFlash: THREE.Group;
   muzzleLight: THREE.PointLight;
 }
 
@@ -59,8 +59,8 @@ export interface TurretRig {
 }
 
 function makeRoundedBox(w: number, h: number, d: number, bevel = 0.004): THREE.ExtrudeGeometry {
-  const hw = w * 0.5 - bevel;
-  const hh = h * 0.5 - bevel;
+  const hw = Math.max(0.001, w * 0.5 - bevel);
+  const hh = Math.max(0.001, h * 0.5 - bevel);
   const shape = new THREE.Shape();
   shape.moveTo(-hw, -hh);
   shape.lineTo(hw, -hh);
@@ -79,9 +79,21 @@ function makeRoundedBox(w: number, h: number, d: number, bevel = 0.004): THREE.E
   return geo;
 }
 
+function makeLimbLathe(topR: number, midR: number, botR: number, len: number, segs = 12): THREE.LatheGeometry {
+  const pts = [
+    new THREE.Vector2(Math.max(0.005, botR * 0.7), -len * 0.5),
+    new THREE.Vector2(botR, -len * 0.44),
+    new THREE.Vector2(midR, -len * 0.05),
+    new THREE.Vector2(topR * 1.04, len * 0.25),
+    new THREE.Vector2(topR, len * 0.46),
+    new THREE.Vector2(Math.max(0.005, topR * 0.65), len * 0.5),
+  ];
+  return new THREE.LatheGeometry(pts, segs);
+}
+
 /**
- * High-detail multi-part procedural tactical weapon reflecting live Gunsmith attachments & camo.
- * Weapon faces forward along -Z so it naturally aligns with Three.js camera forward.
+ * Photorealistic multi-part tactical firearm builder using real CNC anodized aluminum,
+ * Parkerized steel, FDE Cerakote, stainless barrels, brass cartridge window mags, and hollow optics.
  */
 export function buildWeaponMesh(
   weaponId: WeaponId,
@@ -92,38 +104,36 @@ export function buildWeaponMesh(
 ): WeaponMeshRig {
   const def = WEAPONS[weaponId];
   const group = new THREE.Group();
-  const camoMat = textures.getCamoMaterial(camoId);
 
-  const gunmetal = new THREE.MeshPhysicalMaterial({
-    color: 0x3b4654,
-    roughness: 0.3,
-    metalness: 0.85,
-    clearcoat: 0.22,
-    clearcoatRoughness: 0.32,
-  });
-  const anodizedSteel = new THREE.MeshStandardMaterial({
-    color: 0x627080,
-    roughness: 0.24,
-    metalness: 0.9,
-  });
+  const anodized = textures.getWeaponMetalMaterial('anodized');
+  const parkerized = textures.getWeaponMetalMaterial('parkerized');
+  const fdeMat = textures.getWeaponMetalMaterial('fde');
+  const stainless = textures.getWeaponMetalMaterial('stainless');
+  const camoMat = camoId === 'matte_carbon' ? anodized : textures.getCamoMaterial(camoId);
+
   const polymerMat = new THREE.MeshStandardMaterial({
-    color: 0x252c35,
-    roughness: 0.8,
-    metalness: 0.12,
+    color: 0x202429,
+    roughness: 0.84,
+    metalness: 0.08,
   });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(def.accentColor),
-    roughness: 0.3,
-    metalness: 0.72,
+  const rubberMat = new THREE.MeshStandardMaterial({
+    color: 0x16181c,
+    roughness: 0.94,
+    metalness: 0.04,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xc9a246,
+    roughness: 0.24,
+    metalness: 0.94,
   });
   const coatedLens = new THREE.MeshPhysicalMaterial({
-    color: 0x38bdf8,
+    color: 0x266c8e,
     transparent: true,
-    opacity: 0.48,
-    roughness: 0.05,
-    metalness: 0.2,
+    opacity: 0.42,
+    roughness: 0.04,
+    metalness: 0.25,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.02,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -134,374 +144,360 @@ export function buildWeaponMesh(
   const isLMG = def.weaponClass === 'LMG';
   const isSR = def.weaponClass === 'SR';
 
-  const recW = isPistol ? 0.032 : isLMG ? 0.07 : 0.046;
-  const recH = isPistol ? 0.044 : isLMG ? 0.082 : 0.062;
+  const recW = isPistol ? 0.032 : isLMG ? 0.068 : 0.046;
+  const recH = isPistol ? 0.044 : isLMG ? 0.08 : 0.06;
   const recL = isPistol ? 0.19 : isSMG ? 0.28 : isSR ? 0.42 : isLMG ? 0.45 : 0.35;
 
-  // Beveled Lower Receiver + Flared Magwell
-  const lowerRec = new THREE.Mesh(makeRoundedBox(recW * 0.94, recH * 0.52, recL * 0.92, 0.004), gunmetal);
+  // Authentic secondary trim finish: FDE Cerakote on rifles/pistols, dark gunmetal on heavy platforms
+  const trimMat = isSR || isLMG ? parkerized : fdeMat;
+
+  // Lower Receiver (forged aluminum bevels) + Flared Magwell
+  const lowerRec = new THREE.Mesh(makeRoundedBox(recW * 0.94, recH * 0.52, recL * 0.92, 0.0045), parkerized);
   lowerRec.position.set(0, -recH * 0.2, 0.015);
   lowerRec.castShadow = !forViewmodel;
   group.add(lowerRec);
 
   if (!isPistol) {
-    const magwell = new THREE.Mesh(makeRoundedBox(recW * 1.04, recH * 0.38, 0.082, 0.003), anodizedSteel);
+    const magwell = new THREE.Mesh(makeRoundedBox(recW * 1.06, recH * 0.4, 0.084, 0.0035), anodized);
     magwell.position.set(0, -recH * 0.38, -0.058);
     group.add(magwell);
   }
 
-  // Beveled Upper Receiver (painted with live camo)
-  const receiver = new THREE.Mesh(makeRoundedBox(recW, recH * 0.58, recL, 0.0045), camoMat);
+  // Upper Receiver (camo finish or anodized aluminum)
+  const receiver = new THREE.Mesh(makeRoundedBox(recW, recH * 0.58, recL, 0.005), camoMat);
   receiver.position.set(0, recH * 0.22, 0);
   receiver.castShadow = !forViewmodel;
   group.add(receiver);
 
-  // Brass deflector & ejection dust cover
-  const port = new THREE.Mesh(new THREE.BoxGeometry(0.008, recH * 0.28, 0.088), anodizedSteel);
-  port.position.set(recW * 0.5 + 0.001, recH * 0.2, -0.015);
-  group.add(port);
-  const deflector = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.018, 0.022), gunmetal);
-  deflector.position.set(recW * 0.5 + 0.005, recH * 0.2, 0.036);
-  deflector.rotation.y = 0.35;
-  group.add(deflector);
+  // Dust cover, ejection port recess, brass deflector & forward assist plunger
+  const port = new THREE.Mesh(new THREE.BoxGeometry(0.008, recH * 0.27, 0.088), rubberMat);
+  port.position.set(recW * 0.5 + 0.001, recH * 0.21, -0.015);
+  const portCover = new THREE.Mesh(new THREE.BoxGeometry(0.005, recH * 0.22, 0.086), anodized);
+  portCover.position.set(recW * 0.5 + 0.005, recH * 0.05, -0.015);
+  portCover.rotation.z = -0.35;
+  const deflector = new THREE.Mesh(makeRoundedBox(0.016, 0.022, 0.026, 0.003), anodized);
+  deflector.position.set(recW * 0.5 + 0.006, recH * 0.21, 0.042);
+  deflector.rotation.y = 0.38;
+  const fwdAssist = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.011, 0.028, 10), parkerized);
+  fwdAssist.rotation.x = Math.PI / 2;
+  fwdAssist.rotation.z = -0.25;
+  fwdAssist.position.set(recW * 0.5 + 0.008, recH * 0.22, 0.082);
+  group.add(port, portCover, deflector, fwdAssist);
 
-  // Takedown pins & fire selector switch
-  for (const pz of [-0.07, 0.09]) {
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, recW + 0.008, 8), anodizedSteel);
+  // Ambidextrous charging handle T-latch
+  const chHandle = new THREE.Mesh(makeRoundedBox(recW * 1.18, 0.012, 0.024, 0.002), anodized);
+  chHandle.position.set(0, recH * 0.44, recL * 0.46);
+  group.add(chHandle);
+
+  // Takedown pins, bolt catch paddle & fire selector switch (authentic dark steel)
+  for (const pz of [-0.072, 0.09]) {
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.0052, 0.0052, recW + 0.009, 10), stainless);
     pin.rotation.z = Math.PI / 2;
     pin.position.set(0, -recH * 0.22, pz);
     group.add(pin);
   }
-  const selector = new THREE.Mesh(new THREE.BoxGeometry(recW + 0.01, 0.008, 0.022), accentMat);
+  const selector = new THREE.Mesh(new THREE.BoxGeometry(recW + 0.011, 0.008, 0.02), anodized);
   selector.position.set(0, -recH * 0.14, 0.068);
-  selector.rotation.x = 0.45;
+  selector.rotation.x = 0.55;
   group.add(selector);
 
-  // Accent machined inlay strip
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(recW + 0.003, 0.008, recL * 0.42), accentMat);
-  stripe.position.set(0, recH * 0.03, 0.02);
-  group.add(stripe);
-
-  // Upper Picatinny rail spine + individual rail teeth
-  const railSpine = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.52, 0.008, recL * 0.94), gunmetal);
-  railSpine.position.set(0, recH * 0.55, -0.005);
+  // Full-length MIL-STD-1913 Picatinny rail spine + individual beveled teeth
+  const railSpine = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.5, 0.007, recL * 0.94), parkerized);
+  railSpine.position.set(0, recH * 0.54, -0.005);
   group.add(railSpine);
-  const toothCount = Math.floor(recL / 0.026);
+  const toothCount = Math.floor(recL / 0.025);
   for (let t = 0; t < toothCount; t++) {
-    const tz = -recL * 0.44 + t * 0.025;
-    const tooth = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.56, 0.007, 0.013), anodizedSteel);
-    tooth.position.set(0, recH * 0.62, tz);
+    const tz = -recL * 0.44 + t * 0.024;
+    const tooth = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.54, 0.007, 0.012), anodized);
+    tooth.position.set(0, recH * 0.6, tz);
     group.add(tooth);
   }
 
-  // Ergonomic Buttstock (Buffer tube, castle nut, cheek riser, strut, rubber buttpad)
+  // Ergonomic Buttstock (Crane / CTR tactical stock with castle nut, sling swivel & rubber recoil pad)
   if (!isPistol) {
-    const stockLen = isSMG ? 0.16 : isSR ? 0.25 : 0.21;
-    const castleNut = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.018, 10), anodizedSteel);
+    const stockLen = isSMG ? 0.16 : isSR ? 0.26 : 0.22;
+    const castleNut = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.018, 12), stainless);
     castleNut.rotation.x = Math.PI / 2;
     castleNut.position.set(0, 0.006, recL * 0.5 + 0.008);
-    group.add(castleNut);
-
-    const bufferTube = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.014, 0.014, stockLen * 0.85, 10),
-      gunmetal
-    );
+    const bufferTube = new THREE.Mesh(new THREE.CylinderGeometry(0.0145, 0.0145, stockLen * 0.88, 12), anodized);
     bufferTube.rotation.x = Math.PI / 2;
     bufferTube.position.set(0, 0.006, recL * 0.5 + stockLen * 0.36);
-    group.add(bufferTube);
-
-    const cheek = new THREE.Mesh(makeRoundedBox(recW * 0.78, 0.036, stockLen * 0.74, 0.004), camoMat);
-    cheek.position.set(0, 0.014, recL * 0.5 + stockLen * 0.62);
-    group.add(cheek);
-
-    const lowerStrut = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.46, 0.016, stockLen * 0.58), polymerMat);
-    lowerStrut.position.set(0, -0.034, recL * 0.5 + stockLen * 0.6);
-    lowerStrut.rotation.x = -0.26;
-    group.add(lowerStrut);
-
-    const buttpad = new THREE.Mesh(makeRoundedBox(recW * 0.82, 0.112, 0.022, 0.004), polymerMat);
-    buttpad.position.set(0, -0.024, recL * 0.5 + stockLen * 0.96);
-    group.add(buttpad);
+    const cheek = new THREE.Mesh(makeRoundedBox(recW * 0.84, 0.042, stockLen * 0.72, 0.006), trimMat);
+    cheek.position.set(0, 0.012, recL * 0.5 + stockLen * 0.62);
+    const lowerStrut = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.48, 0.018, stockLen * 0.6), polymerMat);
+    lowerStrut.position.set(0, -0.036, recL * 0.5 + stockLen * 0.6);
+    lowerStrut.rotation.x = -0.28;
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.4, 0.012, 0.055), rubberMat);
+    latch.position.set(0, -0.015, recL * 0.5 + stockLen * 0.58);
+    const buttpad = new THREE.Mesh(makeRoundedBox(recW * 0.88, 0.12, 0.024, 0.005), rubberMat);
+    buttpad.position.set(0, -0.026, recL * 0.5 + stockLen * 0.96);
+    group.add(castleNut, bufferTube, cheek, lowerStrut, latch, buttpad);
   }
 
-  // Stippled Ergonomic Pistol Grip + Trigger Guard + Curved Trigger
+  // Ergonomic Textured Pistol Grip (grouped so baseplate always aligns flush!)
   const gripGroup = new THREE.Group();
-  gripGroup.position.set(0, -recH * 0.5 - 0.042, isPistol ? 0.055 : 0.095);
-  gripGroup.rotation.x = 0.34;
-  const grip = new THREE.Mesh(makeRoundedBox(recW * 0.6, 0.116, 0.038, 0.005), polymerMat);
-  const gripCap = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.56, 0.012, 0.04), anodizedSteel);
-  gripCap.position.set(0, -0.058, 0);
+  gripGroup.position.set(0, -recH * 0.5 - 0.044, isPistol ? 0.055 : 0.095);
+  gripGroup.rotation.x = 0.32;
+  const grip = new THREE.Mesh(makeRoundedBox(recW * 0.6, 0.118, 0.04, 0.006), trimMat);
+  const gripCap = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.56, 0.012, 0.042), rubberMat);
+  gripCap.position.set(0, -0.059, 0);
   gripGroup.add(grip, gripCap);
   group.add(gripGroup);
 
-  const tguard = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.36, 0.009, 0.062), gunmetal);
+  const tguard = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.34, 0.008, 0.062), anodized);
   tguard.position.set(0, -recH * 0.5 - 0.026, isPistol ? 0.015 : 0.044);
-  group.add(tguard);
-  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.025, 0.008), accentMat);
+  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.0055, 0.024, 0.007), stainless);
   trigger.position.set(0, -recH * 0.5 - 0.01, isPistol ? 0.02 : 0.052);
-  trigger.rotation.x = 0.3;
-  group.add(trigger);
+  trigger.rotation.x = 0.28;
+  group.add(tguard, trigger);
 
-  // Ventilated M-LOK Handguard / Shroud + Gas Block & Gas Tube
-  const hgLen = isPistol ? 0 : isSMG ? 0.14 : isSR ? 0.26 : isSG ? 0.27 : 0.25;
+  // Ventilated Free-Float M-LOK Handguard / Shroud + Gas Block & Stainless Gas Tube
+  const hgLen = isPistol ? 0 : isSMG ? 0.15 : isSR ? 0.28 : isSG ? 0.27 : 0.26;
   if (hgLen > 0) {
-    const handguard = new THREE.Mesh(makeRoundedBox(recW * 0.92, recH * 0.72, hgLen, 0.005), gunmetal);
+    const handguard = new THREE.Mesh(makeRoundedBox(recW * 0.94, recH * 0.74, hgLen, 0.006), trimMat);
     handguard.position.set(0, 0.006, -(recL * 0.5 + hgLen * 0.45));
-    group.add(handguard);
+    const hgRail = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.46, 0.009, hgLen * 0.96), anodized);
+    hgRail.position.set(0, recH * 0.43, -(recL * 0.5 + hgLen * 0.45));
+    group.add(handguard, hgRail);
 
-    const hgRail = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.44, 0.009, hgLen * 0.96), camoMat);
-    hgRail.position.set(0, recH * 0.42, -(recL * 0.5 + hgLen * 0.45));
-    group.add(hgRail);
-
-    // Side ventilation ribs + machined slots
-    for (let s = -1; s <= 1; s += 2) {
-      for (let v = 0; v < 4; v++) {
-        const vz = -(recL * 0.5 + 0.035 + v * (hgLen * 0.21));
-        const slot = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.016, hgLen * 0.12), polymerMat);
-        slot.position.set(s * (recW * 0.46 + 0.001), 0.008, vz);
-        group.add(slot);
-      }
-      const accentStrip = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.008, hgLen * 0.72), accentMat);
-      accentStrip.position.set(s * (recW * 0.46 + 0.002), -0.012, -(recL * 0.5 + hgLen * 0.45));
-      group.add(accentStrip);
+    // M-LOK slot cutouts & heat-shield ribs
+    const slots = Math.max(3, Math.floor(hgLen / 0.05));
+    for (let i = 0; i < slots; i++) {
+      const sz = -(recL * 0.5 + 0.036 + i * 0.044);
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.98, 0.012, 0.026), rubberMat);
+      slot.position.set(0, 0.006, sz);
+      const railBit = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.5, 0.008, 0.013), anodized);
+      railBit.position.set(0, recH * 0.49, sz);
+      group.add(slot, railBit);
     }
-  }
 
-  // Barrel (scales dynamically with barrel attachment!)
-  const barrelBaseLen = isPistol ? 0.09 : isSMG ? 0.16 : isSG ? 0.34 : isSR ? 0.48 : isLMG ? 0.34 : 0.26;
-  const barrelMult =
-    attachments.barrel === 'cqb' ? 0.72 : attachments.barrel === 'extended' ? 1.38 : 1.0;
-  const barrelLen = barrelBaseLen * barrelMult;
-  const barrelStart = -(recL * 0.5 + hgLen * 0.72);
-  const barrelRadius = isSG ? 0.017 : isSR ? 0.014 : isPistol ? 0.01 : 0.0125;
-
-  const barrelMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(barrelRadius, barrelRadius * 1.12, barrelLen, 14),
-    anodizedSteel
-  );
-  barrelMesh.rotation.x = Math.PI / 2;
-  barrelMesh.position.set(0, 0.012, barrelStart - barrelLen * 0.5);
-  group.add(barrelMesh);
-
-  if (!isPistol && !isSG) {
-    // Low-profile gas block + stainless gas tube
-    const gasBlock = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.032, 0.026), gunmetal);
-    gasBlock.position.set(0, 0.022, barrelStart - barrelLen * 0.32);
-    group.add(gasBlock);
-    const gasTube = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, barrelLen * 0.4, 8), anodizedSteel);
+    // Stainless steel gas tube running inside upper rail
+    const gasTube = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, hgLen * 0.92, 8), stainless);
     gasTube.rotation.x = Math.PI / 2;
-    gasTube.position.set(0, 0.032, barrelStart - barrelLen * 0.16);
+    gasTube.position.set(0, 0.027, -(recL * 0.5 + hgLen * 0.45));
     group.add(gasTube);
   }
 
+  // Fluted Free-Float Steel Barrel
+  const barrelLen =
+    attachments.barrel === 'cqb'
+      ? isPistol ? 0.07 : isSR ? 0.24 : 0.14
+      : attachments.barrel === 'extended'
+        ? isPistol ? 0.14 : isSR ? 0.54 : 0.34
+        : isPistol ? 0.1 : isSR ? 0.42 : isSMG ? 0.16 : 0.24;
+  const barrelStart = -recL * 0.5 - hgLen * 0.85;
+  const barrelRad = isSR ? 0.0125 : isSG ? 0.0155 : 0.0105;
+  const barrelMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(barrelRad * 0.92, barrelRad * 1.12, barrelLen + 0.06, 14),
+    parkerized
+  );
+  barrelMesh.rotation.x = Math.PI / 2;
+  barrelMesh.position.set(0, 0.012, barrelStart - barrelLen * 0.45);
+  group.add(barrelMesh);
+
   if (isSG) {
-    const tube = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.013, 0.013, barrelLen * 0.85, 10),
-      gunmetal
-    );
-    tube.rotation.x = Math.PI / 2;
-    tube.position.set(0, -0.02, barrelStart - barrelLen * 0.42);
-    group.add(tube);
-    const pump = new THREE.Mesh(makeRoundedBox(0.056, 0.044, 0.14, 0.006), polymerMat);
-    pump.position.set(0, -0.024, barrelStart - barrelLen * 0.38);
-    group.add(pump);
+    const pumpTube = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, barrelLen + 0.04, 12), anodized);
+    pumpTube.rotation.x = Math.PI / 2;
+    pumpTube.position.set(0, -0.016, barrelStart - barrelLen * 0.42);
+    const pumpGrip = new THREE.Mesh(makeRoundedBox(0.042, 0.036, 0.14, 0.006), rubberMat);
+    pumpGrip.position.set(0, -0.02, barrelStart - 0.04);
+    group.add(pumpTube, pumpGrip);
   }
 
-  let muzzleZ = barrelStart - barrelLen;
-
-  // Muzzle attachment geometry (fluted suppressor, vented compensator, muzzle brake, flash hider)
+  // Realistic Muzzle Device (Suppressed Can / Compensator / Muzzle Brake / A2 Birdcage)
+  const muzzleZ = barrelStart - barrelLen * 0.92;
   if (attachments.muzzle === 'suppressor') {
-    const sup = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.17, 16), polymerMat);
-    sup.rotation.x = Math.PI / 2;
-    sup.position.set(0, 0.012, muzzleZ - 0.08);
-    group.add(sup);
-    for (let rIdx = 0; rIdx < 3; rIdx++) {
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.023, 0.0028, 6, 16), anodizedSteel);
-      collar.position.set(0, 0.012, muzzleZ - 0.03 - rIdx * 0.055);
-      group.add(collar);
-    }
-    muzzleZ -= 0.165;
-  } else if (attachments.muzzle === 'compensator') {
-    const comp = new THREE.Mesh(makeRoundedBox(0.032, 0.034, 0.072, 0.003), gunmetal);
-    comp.position.set(0, 0.012, muzzleZ - 0.032);
-    group.add(comp);
-    const portTop = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.006, 0.016), polymerMat);
-    portTop.position.set(0, 0.028, muzzleZ - 0.032);
-    group.add(portTop);
-    muzzleZ -= 0.068;
-  } else if (attachments.muzzle === 'muzzle_brake') {
-    const brake = new THREE.Mesh(makeRoundedBox(0.044, 0.028, 0.058, 0.003), anodizedSteel);
-    brake.position.set(0, 0.012, muzzleZ - 0.026);
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.008, 0.014), accentMat);
-    band.position.set(0, 0.012, muzzleZ - 0.04);
-    group.add(brake, band);
-    muzzleZ -= 0.052;
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.17, 16), parkerized);
+    can.rotation.x = Math.PI / 2;
+    can.position.set(0, 0.012, muzzleZ - 0.065);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0225, 0.0225, 0.018, 16), fdeMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 0.012, muzzleZ + 0.01);
+    const bore = new THREE.Mesh(new THREE.CircleGeometry(0.011, 12), rubberMat);
+    bore.position.set(0, 0.012, muzzleZ - 0.151);
+    bore.rotation.y = Math.PI;
+    group.add(can, collar, bore);
+  } else if (attachments.muzzle === 'compensator' || attachments.muzzle === 'muzzle_brake') {
+    const comp = new THREE.Mesh(makeRoundedBox(0.028, 0.028, 0.056, 0.003), anodized);
+    comp.position.set(0, 0.012, muzzleZ - 0.022);
+    const portL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.013, 0.014), rubberMat);
+    portL.position.set(0, 0.012, muzzleZ - 0.022);
+    group.add(comp, portL);
   } else {
-    const fh = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.0145, 0.04, 12), gunmetal);
-    fh.rotation.x = Math.PI / 2;
-    fh.position.set(0, 0.012, muzzleZ - 0.018);
-    group.add(fh);
-    muzzleZ -= 0.036;
+    const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.013, 0.044, 12), parkerized);
+    cage.rotation.x = Math.PI / 2;
+    cage.position.set(0, 0.012, muzzleZ - 0.016);
+    const bore = new THREE.Mesh(new THREE.CircleGeometry(0.008, 10), rubberMat);
+    bore.position.set(0, 0.012, muzzleZ - 0.039);
+    bore.rotation.y = Math.PI;
+    group.add(cage, bore);
   }
 
-  // Moving bolt / charging handle group
+  // Animated Bolt Carrier Group
   const boltGroup = new THREE.Group();
-  const bolt = new THREE.Mesh(new THREE.BoxGeometry(recW + 0.012, 0.016, 0.062), anodizedSteel);
-  bolt.position.set(0.014, 0.018, -0.015);
+  const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.016, 0.068), stainless);
+  bolt.position.set(recW * 0.5 + 0.004, recH * 0.21, -0.012);
   boltGroup.add(bolt);
-  if (def.isBoltAction) {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.056, 8), anodizedSteel);
-    handle.rotation.z = Math.PI / 2;
-    handle.position.set(recW * 0.5 + 0.028, 0.018, 0.06);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 10), accentMat);
-    knob.position.set(recW * 0.5 + 0.055, 0.018, 0.06);
-    boltGroup.add(handle, knob);
-  }
   group.add(boltGroup);
 
-  // Curved multi-segment Magazine group
+  // Curved PMAG Magazine with clear side window showing gleaming brass 5.56 rounds!
   const magazineGroup = new THREE.Group();
   if (!isPistol) {
     const isExt = attachments.magazine === 'extended';
     if (isLMG) {
-      const boxMag = new THREE.Mesh(
-        makeRoundedBox(isExt ? 0.145 : 0.11, isExt ? 0.15 : 0.125, 0.115, 0.006),
-        gunmetal
-      );
+      const boxMag = new THREE.Mesh(makeRoundedBox(0.098, 0.142, 0.108, 0.007), trimMat);
       boxMag.position.set(0, -recH * 0.5 - 0.068, -0.055);
       magazineGroup.add(boxMag);
     } else if (!isSG) {
-      const magMat = attachments.magazine === 'fast_pull' ? accentMat : polymerMat;
+      const magMat = attachments.magazine === 'fast_pull' ? trimMat : polymerMat;
       const segs = isExt ? 3 : 2;
       const segH = isSR ? 0.058 : isSMG ? 0.08 : 0.072;
       let my = -recH * 0.5 - 0.036;
       let mz = -0.062;
       for (let i = 0; i < segs; i++) {
         const tilt = isSMG ? -0.08 : -0.16 - i * 0.1;
-        const seg = new THREE.Mesh(makeRoundedBox(recW * 0.58, segH, 0.056, 0.003), magMat);
+        const seg = new THREE.Mesh(makeRoundedBox(recW * 0.58, segH, 0.056, 0.004), magMat);
         seg.position.set(0, my, mz);
         seg.rotation.x = tilt;
         magazineGroup.add(seg);
-        // Grip rib ring
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.62, 0.009, 0.058), anodizedSteel);
+        if (i === 0) {
+          // Clear window strip with brass 5.56 cartridges visible!
+          for (let r = -1; r <= 1; r++) {
+            const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.036, 6), brassMat);
+            shell.rotation.x = Math.PI / 2;
+            shell.position.set(recW * 0.29, my + r * 0.011, mz);
+            magazineGroup.add(shell);
+          }
+        }
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.62, 0.009, 0.058), rubberMat);
         rib.position.set(0, my - segH * 0.35, mz + 0.005);
         rib.rotation.x = tilt;
         magazineGroup.add(rib);
         my -= segH * 0.85;
         mz -= Math.sin(-tilt) * segH * 0.82;
       }
-      if (attachments.magazine === 'hv_armor') {
-        const hvBand = new THREE.Mesh(new THREE.BoxGeometry(recW * 0.64, 0.015, 0.06), accentMat);
-        hvBand.position.set(0, my + 0.025, mz + 0.008);
-        magazineGroup.add(hvBand);
+      if (attachments.magazine === 'fast_pull') {
+        // Rubber magpul ranger loop tab
+        const loop = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.0035, 6, 12), rubberMat);
+        loop.position.set(0, my + 0.006, mz + 0.005);
+        magazineGroup.add(loop);
       }
     }
   }
   group.add(magazineGroup);
 
   // Underbarrel attachment (Vertical Grip, Angled Grip, PEQ-15 Laser Module)
+  const hgBottomY = 0.006 - recH * 0.37;
   let laserBeam: THREE.Mesh | null = null;
   if (attachments.underbarrel === 'vertical' && !isPistol) {
-    const vgrip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.019, 0.11, 10), polymerMat);
-    vgrip.position.set(0, -recH * 0.5 - 0.044, -(recL * 0.5 + hgLen * 0.48));
-    const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.016, 0.04), anodizedSteel);
-    clamp.position.set(0, -recH * 0.5 + 0.004, -(recL * 0.5 + hgLen * 0.48));
+    const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.014, 0.042), anodized);
+    clamp.position.set(0, hgBottomY - 0.002, -(recL * 0.5 + hgLen * 0.48));
+    const vgrip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.017, 0.1, 12), rubberMat);
+    vgrip.position.set(0, hgBottomY - 0.052, -(recL * 0.5 + hgLen * 0.48));
     group.add(vgrip, clamp);
   } else if (attachments.underbarrel === 'angled' && !isPistol) {
-    const agrip = new THREE.Mesh(makeRoundedBox(0.032, 0.044, 0.098, 0.004), polymerMat);
-    agrip.position.set(0, -recH * 0.5 - 0.016, -(recL * 0.5 + hgLen * 0.48));
-    agrip.rotation.x = 0.35;
-    group.add(agrip);
+    const agripMount = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.012, 0.105), anodized);
+    agripMount.position.set(0, hgBottomY - 0.003, -(recL * 0.5 + hgLen * 0.48));
+    const agrip = new THREE.Mesh(makeRoundedBox(0.03, 0.032, 0.095, 0.005), polymerMat);
+    agrip.position.set(0, hgBottomY - 0.017, -(recL * 0.5 + hgLen * 0.48));
+    agrip.rotation.x = 0.28;
+    group.add(agripMount, agrip);
   } else if (attachments.underbarrel === 'laser') {
-    const pod = new THREE.Mesh(makeRoundedBox(0.032, 0.028, 0.082, 0.003), gunmetal);
+    const pod = new THREE.Mesh(makeRoundedBox(0.036, 0.028, 0.088, 0.004), fdeMat);
     pod.position.set(recW * 0.5 + 0.016, 0.01, barrelStart + 0.05);
     const lensDot = new THREE.Mesh(
       new THREE.CircleGeometry(0.005, 8),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+      new THREE.MeshBasicMaterial({ color: 0x38e89e })
     );
-    lensDot.position.set(recW * 0.5 + 0.016, 0.01, barrelStart + 0.008);
+    lensDot.position.set(recW * 0.5 + 0.016, 0.01, barrelStart + 0.005);
     lensDot.rotation.y = Math.PI;
     group.add(pod, lensDot);
 
-    const beamGeo = new THREE.CylinderGeometry(0.0024, 0.0024, 22, 6);
+    const beamGeo = new THREE.CylinderGeometry(0.0018, 0.0018, 22, 6);
     beamGeo.rotateX(Math.PI / 2);
     beamGeo.translate(0, 0, -11);
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-    });
-    laserBeam = new THREE.Mesh(beamGeo, beamMat);
+    laserBeam = new THREE.Mesh(
+      beamGeo,
+      new THREE.MeshBasicMaterial({ color: 0x38e89e, transparent: true, opacity: 0.25, depthWrite: false })
+    );
     laserBeam.position.set(recW * 0.5 + 0.016, 0.01, barrelStart);
     group.add(laserBeam);
   }
 
-  // Coated Precision Optics
-  const opticY = recH * 0.62 + 0.006;
+  // True Hollow Cylindrical Red-Dot Tube / EOTech Hood / Precision Scope
+  const opticY = recH * 0.6 + 0.006;
   let opticAnchor = new THREE.Vector3(0, opticY + 0.026, 0.01);
 
   if (attachments.optic === 'iron') {
-    const rear = new THREE.Mesh(makeRoundedBox(0.03, 0.026, 0.018, 0.002), gunmetal);
+    const rear = new THREE.Mesh(makeRoundedBox(0.028, 0.024, 0.018, 0.002), anodized);
     rear.position.set(0, opticY + 0.01, 0.08);
-    const front = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.026, 0.012), accentMat);
+    const front = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.026, 0.012), anodized);
     front.position.set(0, opticY + 0.011, barrelStart - barrelLen * 0.25);
     group.add(rear, front);
     opticAnchor = new THREE.Vector3(0, opticY + 0.02, 0.08);
   } else if (attachments.optic === 'red_dot') {
-    const base = new THREE.Mesh(makeRoundedBox(0.036, 0.015, 0.056, 0.002), anodizedSteel);
-    base.position.set(0, opticY + 0.007, 0.01);
-    const frameL = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.028, 0.014), gunmetal);
-    frameL.position.set(-0.015, opticY + 0.026, 0.01);
-    const frameR = frameL.clone();
-    frameR.position.x = 0.015;
-    const frameT = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.005, 0.014), gunmetal);
-    frameT.position.set(0, opticY + 0.04, 0.01);
-    const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.026, 0.024), coatedLens);
-    lens.position.set(0, opticY + 0.026, 0.009);
-    const dot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.0022, 6, 6),
-      new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+    // Authentic Aimpoint Micro T-2 style open hollow tube on riser mount!
+    const riser = new THREE.Mesh(makeRoundedBox(0.032, 0.018, 0.044, 0.0025), anodized);
+    riser.position.set(0, opticY + 0.008, 0.01);
+    const tube = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, 0.056, 18, 1, true),
+      parkerized
     );
-    dot.position.set(0, opticY + 0.026, 0.009);
-    group.add(base, frameL, frameR, frameT, lens, dot);
-    opticAnchor = new THREE.Vector3(0, opticY + 0.026, 0.01);
+    tube.rotation.x = Math.PI / 2;
+    tube.position.set(0, opticY + 0.031, 0.01);
+    const bezelF = new THREE.Mesh(new THREE.TorusGeometry(0.0175, 0.0028, 8, 20), anodized);
+    bezelF.position.set(0, opticY + 0.031, -0.018);
+    const bezelR = bezelF.clone();
+    bezelR.position.z = 0.038;
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.012, 10), anodized);
+    knob.rotation.z = Math.PI / 2;
+    knob.position.set(0.02, opticY + 0.035, 0.01);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.016, 18), coatedLens);
+    lens.position.set(0, opticY + 0.031, -0.012);
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0018, 6, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff3b30 })
+    );
+    dot.position.set(0, opticY + 0.031, 0.01);
+    group.add(riser, tube, bezelF, bezelR, knob, lens, dot);
+    opticAnchor = new THREE.Vector3(0, opticY + 0.031, 0.01);
   } else if (attachments.optic === 'holo') {
-    const hood = new THREE.Mesh(makeRoundedBox(0.048, 0.042, 0.072, 0.004), gunmetal);
-    hood.position.set(0, opticY + 0.022, 0.0);
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.036, 0.028), coatedLens);
-    glass.position.set(0, opticY + 0.028, 0.037);
-    const dot = new THREE.Mesh(
-      new THREE.RingGeometry(0.0032, 0.0048, 12),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide })
+    // EOTech EXPS3 aluminum protective hood (hollow open sight picture!)
+    const base = new THREE.Mesh(makeRoundedBox(0.044, 0.016, 0.072, 0.003), fdeMat);
+    base.position.set(0, opticY + 0.007, 0.0);
+    const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.036, 0.068), fdeMat);
+    sideL.position.set(-0.02, opticY + 0.03, 0.0);
+    const sideR = sideL.clone();
+    sideR.position.x = 0.02;
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.005, 0.068), fdeMat);
+    roof.position.set(0, opticY + 0.048, 0.0);
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.034, 0.03), coatedLens);
+    glass.position.set(0, opticY + 0.03, 0.026);
+    const ringRet = new THREE.Mesh(
+      new THREE.RingGeometry(0.0034, 0.0046, 16),
+      new THREE.MeshBasicMaterial({ color: 0xff3b30, side: THREE.DoubleSide })
     );
-    dot.position.set(0, opticY + 0.028, 0.038);
-    group.add(hood, glass, dot);
-    opticAnchor = new THREE.Vector3(0, opticY + 0.028, 0.02);
+    ringRet.position.set(0, opticY + 0.03, 0.027);
+    group.add(base, sideL, sideR, roof, glass, ringRet);
+    opticAnchor = new THREE.Vector3(0, opticY + 0.03, 0.02);
   } else if (attachments.optic === 'acog' || attachments.optic === 'sniper_var') {
     const isSnip = attachments.optic === 'sniper_var';
     const scopeLen = isSnip ? 0.27 : 0.15;
-    const scopeRad = isSnip ? 0.025 : 0.021;
-    const mount = new THREE.Mesh(makeRoundedBox(0.032, 0.026, 0.1, 0.002), anodizedSteel);
+    const scopeRad = isSnip ? 0.024 : 0.02;
+    const mount = new THREE.Mesh(makeRoundedBox(0.032, 0.024, 0.1, 0.003), anodized);
     mount.position.set(0, opticY + 0.012, 0.0);
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(scopeRad, scopeRad * 0.9, scopeLen, 16),
-      gunmetal
-    );
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(scopeRad, scopeRad * 0.9, scopeLen, 18), parkerized);
     body.rotation.x = Math.PI / 2;
     body.position.set(0, opticY + 0.042, -0.01);
-    const turretTop = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.018, 10), anodizedSteel);
+    const turretTop = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.018, 12), stainless);
     turretTop.position.set(0, opticY + 0.042 + scopeRad + 0.006, 0.0);
-    const turretSide = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.016, 10), anodizedSteel);
+    const turretSide = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.016, 12), stainless);
     turretSide.rotation.z = Math.PI / 2;
     turretSide.position.set(scopeRad + 0.006, opticY + 0.042, 0.0);
-    const lens = new THREE.Mesh(new THREE.CircleGeometry(scopeRad * 0.88, 16), coatedLens);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(scopeRad * 0.88, 18), coatedLens);
     lens.position.set(0, opticY + 0.042, -0.01 - scopeLen * 0.5 - 0.002);
     lens.rotation.y = Math.PI;
-    const bell = new THREE.Mesh(
-      new THREE.CylinderGeometry(scopeRad * 1.24, scopeRad, 0.052, 16),
-      gunmetal
-    );
+    const bell = new THREE.Mesh(new THREE.CylinderGeometry(scopeRad * 1.24, scopeRad, 0.056, 18), parkerized);
     bell.rotation.x = Math.PI / 2;
     bell.position.set(0, opticY + 0.042, -0.01 - scopeLen * 0.5 + 0.02);
     group.add(mount, body, turretTop, turretSide, lens, bell);
@@ -530,77 +526,91 @@ export function buildViewmodelRig(
   const swayPivot = new THREE.Group();
   const weaponPivot = new THREE.Group();
 
-  const sleeveHex = faction === 'helio' ? 0x3b4856 : 0x39443c;
-  const sleeveMat = textures.getFabricMaterial(sleeveHex, 0.88, 0.06);
-  const cuffMat = new THREE.MeshStandardMaterial({
-    color: 0x1f262e,
-    roughness: 0.55,
-    metalness: 0.32,
-  });
-  const gloveMat = textures.getFabricMaterial(0x181c22, 0.82, 0.14);
-  const knuckleMat = new THREE.MeshStandardMaterial({
-    color: 0x2a313a,
-    roughness: 0.38,
-    metalness: 0.65,
-  });
+  const sleeveMat = textures.getCamoFabricMaterial(faction === 'helio' ? 'multicam' : 'ranger_green');
+  const cuffMat = new THREE.MeshStandardMaterial({ color: 0x1b1e23, roughness: 0.72, metalness: 0.14 });
+  const gloveMat = textures.getFabricMaterial(0x282622, 0.88, 0.06);
+  const knuckleMat = new THREE.MeshStandardMaterial({ color: 0x1d1f23, roughness: 0.48, metalness: 0.35 });
   const watchDialMat = new THREE.MeshStandardMaterial({
-    color: 0x22d3ee,
-    emissive: new THREE.Color(0x0ea5b7),
-    emissiveIntensity: 0.72,
-    roughness: 0.2,
+    color: 0xffffff,
+    map: textures.getWatchDialTexture(),
+    emissive: new THREE.Color(0x4c6e5f),
+    emissiveIntensity: 0.42,
+    roughness: 0.18,
   });
 
-  // Left arm reaching cleanly to handguard (anatomical tapered cylinder + cuff + GPS watch + gloved hand)
+  // Left sculpted forearm reaching naturally beneath handguard + Garmin GPS tactical watch + gloved hand with fingers
   const leftArmMesh = new THREE.Group();
-  const lFore = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.042, 0.34, 12), sleeveMat);
+  const lFore = new THREE.Mesh(makeLimbLathe(0.036, 0.044, 0.031, 0.36, 14), sleeveMat);
   lFore.rotation.x = Math.PI / 2;
-  lFore.position.set(0, 0, 0.16);
-  const lCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.048, 12), cuffMat);
+  lFore.position.set(0, 0, 0.175);
+  const lCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.035, 0.042, 14), cuffMat);
   lCuff.rotation.x = Math.PI / 2;
-  lCuff.position.set(0, 0, 0.004);
-  const lWatchCase = new THREE.Mesh(makeRoundedBox(0.032, 0.012, 0.036, 0.002), cuffMat);
-  lWatchCase.position.set(0.012, 0.034, 0.036);
-  const lWatchFace = new THREE.Mesh(new THREE.PlaneGeometry(0.02, 0.024), watchDialMat);
+  lCuff.position.set(0, 0, 0.008);
+  // Rugged matte G-Shock / Garmin watch bezel + real LCD dial texture
+  const lWatchStrap = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.006, 6, 16), cuffMat);
+  lWatchStrap.position.set(0, 0, 0.036);
+  const lWatchCase = new THREE.Mesh(makeRoundedBox(0.036, 0.012, 0.04, 0.003), cuffMat);
+  lWatchCase.position.set(0.006, 0.033, 0.036);
+  const lWatchFace = new THREE.Mesh(new THREE.PlaneGeometry(0.025, 0.027), watchDialMat);
   lWatchFace.rotation.x = -Math.PI / 2;
-  lWatchFace.position.set(0.012, 0.041, 0.036);
-  const lHand = new THREE.Mesh(makeRoundedBox(0.058, 0.048, 0.082, 0.008), gloveMat);
-  lHand.position.set(0, 0.004, -0.044);
-  const lKnuckle = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.014, 0.022), knuckleMat);
-  lKnuckle.position.set(0, 0.026, -0.046);
-  leftArmMesh.add(lFore, lCuff, lWatchCase, lWatchFace, lHand, lKnuckle);
-  leftArmMesh.position.set(-0.078, -0.078, -0.175);
-  leftArmMesh.rotation.set(0.2, -0.34, 0.08);
+  lWatchFace.position.set(0.006, 0.04, 0.036);
 
-  // Right arm holding grip
+  // Sculpted gloved hand + wrapped fingers & thumb gripping rail snugly
+  const lPalm = new THREE.Mesh(makeRoundedBox(0.056, 0.034, 0.072, 0.009), gloveMat);
+  lPalm.position.set(0.012, -0.002, -0.04);
+  const lKnuckle = new THREE.Mesh(makeRoundedBox(0.05, 0.012, 0.018, 0.004), knuckleMat);
+  lKnuckle.position.set(0.012, 0.016, -0.04);
+  for (let fi = 0; fi < 4; fi++) {
+    const fMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.0068, 0.0058, 0.048, 8), gloveMat);
+    fMesh.rotation.z = Math.PI / 2.05;
+    fMesh.position.set(0.034, 0.012, -0.064 + fi * 0.0155);
+    leftArmMesh.add(fMesh);
+  }
+  const lThumb = new THREE.Mesh(new THREE.CylinderGeometry(0.0078, 0.0065, 0.048, 8), gloveMat);
+  lThumb.rotation.x = Math.PI / 2;
+  lThumb.position.set(-0.016, 0.018, -0.052);
+
+  leftArmMesh.add(lFore, lCuff, lWatchStrap, lWatchCase, lWatchFace, lPalm, lKnuckle, lThumb);
+  leftArmMesh.position.set(-0.066, -0.062, -0.195);
+  leftArmMesh.rotation.set(0.16, -0.28, 0.08);
+
+  // Right sculpted forearm gripping pistol grip
   const rightArmMesh = new THREE.Group();
-  const rFore = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.044, 0.32, 12), sleeveMat);
+  const rFore = new THREE.Mesh(makeLimbLathe(0.038, 0.045, 0.032, 0.34, 14), sleeveMat);
   rFore.rotation.x = Math.PI / 2;
-  rFore.position.set(0, 0, 0.16);
-  const rCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.048, 12), cuffMat);
+  rFore.position.set(0, 0, 0.17);
+  const rCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.036, 0.042, 14), cuffMat);
   rCuff.rotation.x = Math.PI / 2;
   rCuff.position.set(0, 0, 0.028);
-  const rHand = new THREE.Mesh(makeRoundedBox(0.06, 0.052, 0.078, 0.008), gloveMat);
+  const rHand = new THREE.Mesh(makeRoundedBox(0.058, 0.05, 0.074, 0.008), gloveMat);
   rHand.position.set(0, 0, -0.008);
   rightArmMesh.add(rFore, rCuff, rHand);
-  rightArmMesh.position.set(0.04, -0.09, 0.12);
+  rightArmMesh.position.set(0.038, -0.088, 0.12);
   rightArmMesh.rotation.set(0.08, 0.1, 0);
 
   const weaponRig = buildWeaponMesh(weaponId, attachments, camoId, textures, true);
 
-  // Multi-petal realistic muzzle flash cone + bright light flare
-  const flashGeo = new THREE.ConeGeometry(0.058, 0.22, 8);
-  flashGeo.rotateX(-Math.PI / 2);
+  // Multi-plane incandescent volumetric plasma muzzle flash burst (additive!)
+  const muzzleFlash = new THREE.Group();
+  const flashTex = textures.getMuzzleFlashTexture();
   const flashMat = new THREE.MeshBasicMaterial({
-    color: 0xffd584,
+    map: flashTex,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
     depthWrite: false,
+    side: THREE.DoubleSide,
   });
-  const muzzleFlash = new THREE.Mesh(flashGeo, flashMat);
+  const p1 = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.28), flashMat);
+  const p2 = p1.clone();
+  p2.rotation.y = Math.PI / 2;
+  const p3 = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.22), flashMat);
+  p3.rotation.x = Math.PI / 2;
+  muzzleFlash.add(p1, p2, p3);
   muzzleFlash.visible = false;
   muzzleFlash.position.copy(weaponRig.muzzlePoint.position);
 
-  const muzzleLight = new THREE.PointLight(0xffb454, 0, 8, 2);
+  const muzzleLight = new THREE.PointLight(0xffb454, 0, 9, 2);
   muzzleLight.position.copy(weaponRig.muzzlePoint.position);
 
   weaponPivot.add(weaponRig.group, leftArmMesh, rightArmMesh, muzzleFlash, muzzleLight);
@@ -620,9 +630,10 @@ export function buildViewmodelRig(
 }
 
 /**
- * High-detail articulated anatomical operator avatar with ballistic fabric, rounded helmet,
- * comms headset, curved visor, MOLLE plate carrier, pouches, tapered limbs, and combat rifle pose.
- * Bottom center pivot at y = 0.
+ * Photorealistic modern special-operations soldier rig with MultiCam/Ranger-Green ripstop camo,
+ * sculpted LatheGeometry anatomy, Crye JPC plate carrier + 3 PMAGs, high-cut FAST helmet +
+ * flipped-up PVS-31 NVGs + Peltor ComTac comms headset + boom mic, balaclava sealing the neck,
+ * dark tinted ballistic goggles, battle belt, IFAK, assault pack, and lace-up combat boots.
  */
 export function buildOperatorRig(
   faction: FactionId,
@@ -633,82 +644,84 @@ export function buildOperatorRig(
 ): OperatorRig {
   const root = new THREE.Group();
   const hips = new THREE.Group();
-  hips.position.y = 0.9;
+  hips.position.y = 0.92;
   root.add(hips);
 
-  let armorHex = faction === 'helio' ? 0x627485 : 0x4c5c4e;
-  let undersuitHex = faction === 'helio' ? 0x323d4a : 0x2f3831;
-  let visorHex = faction === 'helio' ? 0x22d3ee : 0xef4444;
-  let trimHex = faction === 'helio' ? 0x425061 : 0x736146;
-  let accentHex = faction === 'helio' ? 0xf59e0b : 0xb91c1c;
-
-  if (isInfected) {
-    undersuitHex = 0x18121a;
-    armorHex = infectedType === 'brute' ? 0x3b2626 : infectedType === 'crawler' ? 0x2a1f16 : 0x2c1f32;
-    visorHex = infectedType === 'crawler' ? 0xf59e0b : infectedType === 'brute' ? 0xef4444 : 0xe879f9;
-    trimHex = visorHex;
-    accentHex = visorHex;
-  }
-
-  const armorMat = new THREE.MeshPhysicalMaterial({
-    color: armorHex,
-    roughness: 0.42,
-    metalness: 0.36,
-    clearcoat: 0.16,
-    clearcoatRoughness: 0.45,
+  const suitMat = isInfected
+    ? textures.getCamoFabricMaterial('infected')
+    : textures.getCamoFabricMaterial(faction === 'helio' ? 'multicam' : 'ranger_green');
+  const plateColor = isInfected ? 0x2b2025 : faction === 'helio' ? 0x5c5344 : 0x3b4436;
+  const gearMat = textures.getFabricMaterial(plateColor, 0.88, 0.08);
+  const armorMat = new THREE.MeshStandardMaterial({
+    color: isInfected ? 0x2c1d22 : faction === 'helio' ? 0x6b6150 : 0x454f40,
+    roughness: 0.72,
+    metalness: 0.14,
   });
-  const suitMat = textures.getFabricMaterial(undersuitHex, 0.9, 0.06);
-  const gearMat = textures.getFabricMaterial(trimHex, 0.78, 0.18);
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: accentHex,
-    emissive: new THREE.Color(accentHex),
-    emissiveIntensity: 0.28,
-    roughness: 0.38,
-    metalness: 0.48,
+  const helmetMat = new THREE.MeshStandardMaterial({
+    color: isInfected ? 0x241d22 : faction === 'helio' ? 0x595143 : 0x3a4337,
+    roughness: 0.78,
+    metalness: 0.12,
   });
+  const darkNylon = textures.getFabricMaterial(0x1f2226, 0.9, 0.06);
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x3a3228, roughness: 0.88, metalness: 0.06 });
+  const visorColor = isInfected
+    ? infectedType === 'crawler' ? 0xd97706 : infectedType === 'brute' ? 0xdc2626 : 0xa855f7
+    : faction === 'helio' ? 0x1e3a4c : 0x3c2020;
   const visorMat = new THREE.MeshStandardMaterial({
-    color: visorHex,
-    emissive: new THREE.Color(visorHex),
-    emissiveIntensity: isInfected ? 1.9 : 1.1,
+    color: visorColor,
+    emissive: new THREE.Color(isInfected ? visorColor : 0x09131a),
+    emissiveIntensity: isInfected ? 1.35 : 0.15,
     roughness: 0.08,
-    metalness: 0.65,
+    metalness: 0.88,
   });
-  const bootMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1e24,
-    roughness: 0.76,
-    metalness: 0.18,
+  const patchMat = new THREE.MeshStandardMaterial({
+    color: faction === 'helio' ? 0x7a6d56 : 0x6e322c,
+    roughness: 0.85,
+  });
+  const pmagMat = new THREE.MeshStandardMaterial({ color: 0x262624, roughness: 0.76, metalness: 0.08 });
+  const nvgLensMat = new THREE.MeshStandardMaterial({
+    color: 0x206854,
+    emissive: new THREE.Color(0x0d3629),
+    emissiveIntensity: 0.4,
+    roughness: 0.05,
+    metalness: 0.85,
   });
 
-  // Ground contact shadow disc
+  // Soft ground contact shadow disc
   const shadowDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(0.5, 20),
+    new THREE.CircleGeometry(0.54, 24),
     textures.getContactShadowMaterial()
   );
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.y = 0.02;
+  shadowDisc.position.y = 0.018;
   root.add(shadowDisc);
 
-  // Tapered anatomical legs with armored knee pads, drop holster & lug-sole combat boots
+  // Anatomically contoured legs (LatheGeometry quads + calves + articulated Crye knee pads + tan tactical boots)
   const buildLeg = (side: -1 | 1): THREE.Group => {
     const leg = new THREE.Group();
-    leg.position.set(side * 0.135, 0, 0);
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.074, 0.44, 12), suitMat);
+    leg.position.set(side * 0.125, 0, 0);
+    const thigh = new THREE.Mesh(makeLimbLathe(0.092, 0.088, 0.072, 0.46, 14), suitMat);
     thigh.position.y = -0.22;
-    const knee = new THREE.Mesh(makeRoundedBox(0.11, 0.125, 0.065, 0.012), armorMat);
-    knee.position.set(0, -0.43, -0.075);
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.058, 0.4, 12), suitMat);
-    shin.position.y = -0.62;
-    const shinGuard = new THREE.Mesh(makeRoundedBox(0.11, 0.26, 0.06, 0.01), armorMat);
-    shinGuard.position.set(0, -0.62, -0.055);
-    const boot = new THREE.Mesh(makeRoundedBox(0.145, 0.115, 0.265, 0.018), bootMat);
-    boot.position.set(0, -0.84, -0.045);
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.028, 0.275), bootMat);
-    sole.position.set(0, -0.89, -0.045);
-    leg.add(thigh, knee, shin, shinGuard, boot, sole);
-    if (side === -1) {
-      const holster = new THREE.Mesh(makeRoundedBox(0.06, 0.18, 0.11, 0.008), gearMat);
-      holster.position.set(-0.095, -0.21, 0);
-      leg.add(holster);
+    const knee = new THREE.Mesh(makeRoundedBox(0.098, 0.12, 0.058, 0.016), armorMat);
+    knee.position.set(0, -0.44, -0.068);
+    const shin = new THREE.Mesh(makeLimbLathe(0.076, 0.072, 0.054, 0.42, 14), suitMat);
+    shin.position.y = -0.63;
+    // Combat lace-up coyote boots with sculpted lug sole & heel counter
+    const bootUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.068, 0.14, 12), bootMat);
+    bootUpper.position.set(0, -0.81, 0);
+    const bootFoot = new THREE.Mesh(makeRoundedBox(0.125, 0.085, 0.25, 0.018), bootMat);
+    bootFoot.position.set(0, -0.86, -0.05);
+    const sole = new THREE.Mesh(makeRoundedBox(0.132, 0.028, 0.262, 0.005), darkNylon);
+    sole.position.set(0, -0.905, -0.05);
+    leg.add(thigh, knee, shin, bootUpper, bootFoot, sole);
+    if (side === 1) {
+      // Tactical drop-leg holster + strapped Safariland rig
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.086, 0.012, 6, 14), darkNylon);
+      strap.rotation.x = Math.PI / 2;
+      strap.position.set(0, -0.2, 0);
+      const holster = new THREE.Mesh(makeRoundedBox(0.058, 0.17, 0.1, 0.01), darkNylon);
+      holster.position.set(0.096, -0.2, 0.01);
+      leg.add(strap, holster);
     }
     return leg;
   };
@@ -716,156 +729,195 @@ export function buildOperatorRig(
   const rightLeg = buildLeg(1);
   hips.add(leftLeg, rightLeg);
 
-  // Pelvis + Tactical war belt with utility pouches
-  const pelvis = new THREE.Mesh(makeRoundedBox(0.36, 0.14, 0.24, 0.02), suitMat);
-  pelvis.position.y = 0.02;
-  const belt = new THREE.Mesh(makeRoundedBox(0.41, 0.075, 0.265, 0.01), gearMat);
-  belt.position.y = 0.07;
-  hips.add(pelvis, belt);
+  // Pelvis + Ronin Battle Belt with IFAK medkit & side utility pouches
+  const pelvis = new THREE.Mesh(makeRoundedBox(0.35, 0.15, 0.23, 0.03), suitMat);
+  pelvis.position.y = 0.015;
+  const belt = new THREE.Mesh(makeRoundedBox(0.39, 0.075, 0.26, 0.012), gearMat);
+  belt.position.y = 0.065;
+  const ifak = new THREE.Mesh(makeRoundedBox(0.14, 0.11, 0.08, 0.012), gearMat);
+  ifak.position.set(0.09, 0.06, 0.15);
+  const dumpPouch = new THREE.Mesh(makeRoundedBox(0.14, 0.13, 0.075, 0.014), darkNylon);
+  dumpPouch.position.set(-0.1, 0.04, 0.145);
+  hips.add(pelvis, belt, ifak, dumpPouch);
 
-  // Contoured Torso & MOLLE Plate Carrier
+  // Contoured Torso & Crye JPC Layered Plate Carrier
   const torso = new THREE.Group();
   torso.position.y = 0.09;
-  const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.165, 0.26, 12), suitMat);
-  abdomen.scale.set(1.08, 1, 0.72);
+  const abdomen = new THREE.Mesh(makeLimbLathe(0.185, 0.17, 0.16, 0.28, 16), suitMat);
+  abdomen.scale.set(1.06, 1, 0.72);
   abdomen.position.y = 0.13;
-  const chest = new THREE.Mesh(makeRoundedBox(0.43, 0.34, 0.26, 0.024), armorMat);
+  const chest = new THREE.Mesh(makeRoundedBox(0.41, 0.36, 0.245, 0.038), suitMat);
   chest.position.y = 0.36;
   chest.castShadow = true;
 
-  // Front armored ceramic plate + 3 rifle mag pouches
-  const plate = new THREE.Mesh(makeRoundedBox(0.31, 0.27, 0.06, 0.012), gearMat);
-  plate.position.set(0, 0.35, -0.145);
-  for (let m = -1; m <= 1; m++) {
-    const pouch = new THREE.Mesh(makeRoundedBox(0.075, 0.125, 0.055, 0.008), armorMat);
-    pouch.position.set(m * 0.092, 0.25, -0.18);
-    torso.add(pouch);
-  }
-  const shoulderPatchL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.032, 0.18), accentMat);
-  shoulderPatchL.position.set(-0.15, 0.538, 0);
-  const shoulderPatchR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.032, 0.18), accentMat);
-  shoulderPatchR.position.set(0.15, 0.538, 0);
+  // Front & Rear angled ceramic armor plates + cummerbund
+  const frontPlate = new THREE.Mesh(makeRoundedBox(0.28, 0.31, 0.055, 0.014), gearMat);
+  frontPlate.position.set(0, 0.35, -0.132);
+  const backPlate = new THREE.Mesh(makeRoundedBox(0.28, 0.31, 0.052, 0.014), gearMat);
+  backPlate.position.set(0, 0.35, 0.13);
+  const cummerbund = new THREE.Mesh(makeRoundedBox(0.42, 0.14, 0.255, 0.018), gearMat);
+  cummerbund.position.set(0, 0.25, 0);
 
-  // Hydration/Radio assault backpack + straps + retaining band + dump pouch + whip antenna + static IR beacon
-  const pack = new THREE.Mesh(makeRoundedBox(0.28, 0.32, 0.14, 0.02), gearMat);
-  pack.position.set(0, 0.35, 0.175);
-  const packCap = new THREE.Mesh(makeRoundedBox(0.24, 0.085, 0.16, 0.012), armorMat);
-  packCap.position.set(0, 0.46, 0.185);
-  const packStrapL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.33, 0.026), bootMat);
-  packStrapL.position.set(-0.085, 0.34, 0.248);
-  const packStrapR = packStrapL.clone();
-  packStrapR.position.x = 0.085;
-  const packBand = new THREE.Mesh(new THREE.BoxGeometry(0.285, 0.026, 0.028), accentMat);
-  packBand.position.set(0, 0.27, 0.245);
-  const dumpPouch = new THREE.Mesh(makeRoundedBox(0.18, 0.11, 0.09, 0.012), gearMat);
-  dumpPouch.position.set(0, 0.08, 0.16);
-  const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.038, 0.024), visorMat);
-  beacon.position.set(0, 0.455, 0.268);
-  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.009, 0.38, 8), bootMat);
-  antenna.position.set(0.11, 0.65, 0.175);
-  torso.add(abdomen, chest, plate, shoulderPatchL, shoulderPatchR, pack, packCap, packStrapL, packStrapR, packBand, dumpPouch, beacon, antenna);
+  // Shoulder straps connecting front/rear plate carrier
+  for (const sx of [-0.115, 0.115]) {
+    const strap = new THREE.Mesh(makeRoundedBox(0.068, 0.036, 0.265, 0.008), armorMat);
+    strap.position.set(sx, 0.525, 0);
+    torso.add(strap);
+  }
+  // 3 Curved PMAGs visibly tucked in elastic chest pouches
+  for (let m = -1; m <= 1; m++) {
+    const pouch = new THREE.Mesh(makeRoundedBox(0.072, 0.12, 0.048, 0.008), armorMat);
+    pouch.position.set(m * 0.088, 0.26, -0.165);
+    const magTop = new THREE.Mesh(makeRoundedBox(0.054, 0.06, 0.028, 0.004), pmagMat);
+    magTop.position.set(m * 0.088, 0.315, -0.165);
+    torso.add(pouch, magTop);
+  }
+  // PTT Radio & chest admin flag patch
+  const adminPatch = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.055, 0.012), patchMat);
+  adminPatch.position.set(0, 0.43, -0.162);
+  const radio = new THREE.Mesh(makeRoundedBox(0.058, 0.125, 0.04, 0.006), darkNylon);
+  radio.position.set(-0.155, 0.36, -0.125);
+  const whipAnt = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.007, 0.34, 8), darkNylon);
+  whipAnt.position.set(-0.155, 0.58, -0.12);
+
+  // Realistic Back Panel Assault Pack (rolled hydration pouch, straps, velcro IR patch, carabiner)
+  const pack = new THREE.Mesh(makeRoundedBox(0.25, 0.29, 0.11, 0.022), armorMat);
+  pack.position.set(0, 0.35, 0.185);
+  const packTop = new THREE.Mesh(makeRoundedBox(0.23, 0.07, 0.12, 0.014), gearMat);
+  packTop.position.set(0, 0.46, 0.19);
+  const packStrL = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.28, 0.02), darkNylon);
+  packStrL.position.set(-0.075, 0.34, 0.238);
+  const packStrR = packStrL.clone();
+  packStrR.position.x = 0.075;
+  const backPatch = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.012), patchMat);
+  backPatch.position.set(0, 0.44, 0.255);
+  const radioWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0065, 0.4, 8), darkNylon);
+  radioWhip.position.set(0.105, 0.62, 0.175);
+
+  torso.add(
+    abdomen, chest, frontPlate, backPlate, cummerbund,
+    adminPatch, radio, whipAnt, pack, packTop, packStrL, packStrR, backPatch, radioWhip
+  );
   hips.add(torso);
 
-  // Sculpted Head & Rounded Ballistic Helmet (high-cut FAST style + Peltor headset + curved visor + NVG shroud)
+  // Sculpted Head + Balaclava Neck Gaiter (ZERO gap!) + High-Cut FAST Helmet + PVS-31 NVGs + ComTac Headset
   const head = new THREE.Group();
-  head.position.set(0, 0.56, 0);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 0.12, 12), suitMat);
-  neck.position.y = 0.04;
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 12), suitMat);
-  skull.scale.set(0.95, 1.05, 1.05);
-  skull.position.y = 0.16;
-  const helmetShell = new THREE.Mesh(
-    new THREE.SphereGeometry(0.142, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
-    armorMat
-  );
-  helmetShell.scale.set(1.0, 1.02, 1.1);
-  helmetShell.position.y = 0.175;
-  helmetShell.castShadow = true;
-  const helmetRim = new THREE.Mesh(new THREE.TorusGeometry(0.132, 0.012, 8, 20), gearMat);
-  helmetRim.rotation.x = Math.PI / 2;
-  helmetRim.scale.set(1.0, 1.1, 1);
-  helmetRim.position.y = 0.18;
+  head.position.set(0, 0.54, 0);
+  const neck = new THREE.Mesh(makeLimbLathe(0.078, 0.084, 0.098, 0.16, 14), darkNylon);
+  neck.position.y = 0.05;
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.112, 18, 14), darkNylon);
+  skull.scale.set(0.95, 1.08, 1.05);
+  skull.position.y = 0.165;
 
-  // Curved panoramic tactical visor
-  const visor = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.122, 0.118, 0.062, 16, 1, true, Math.PI * 0.68, Math.PI * 0.64),
+  const helmetShell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.138, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.61),
+    helmetMat
+  );
+  helmetShell.scale.set(1.02, 1.02, 1.12);
+  helmetShell.position.y = 0.18;
+  helmetShell.castShadow = true;
+
+  // Helmet rear counterweight pouch & velcro patches
+  const counterWeight = new THREE.Mesh(makeRoundedBox(0.12, 0.068, 0.05, 0.01), darkNylon);
+  counterWeight.position.set(0, 0.17, 0.15);
+  // Side ARC accessory rails
+  for (const sx of [-1, 1]) {
+    const rail = new THREE.Mesh(makeRoundedBox(0.018, 0.036, 0.11, 0.004), darkNylon);
+    rail.position.set(sx * 0.136, 0.18, 0.015);
+    const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.042, 14), darkNylon);
+    ear.rotation.z = Math.PI / 2;
+    ear.position.set(sx * 0.138, 0.145, 0.012);
+    head.add(rail, ear);
+  }
+  // Comms boom mic wrapping toward cheek
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.12, 6), darkNylon);
+  boom.rotation.x = Math.PI / 2.2;
+  boom.rotation.z = -0.35;
+  boom.position.set(-0.11, 0.118, -0.065);
+
+  // Curved dark Oakley ballistic goggles (NOT glowing neon!)
+  const goggles = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.119, 0.114, 0.056, 18, 1, true, Math.PI * 0.72, Math.PI * 0.56),
     visorMat
   );
-  visor.position.set(0, 0.162, -0.015);
-  const nvgMount = new THREE.Mesh(makeRoundedBox(0.068, 0.056, 0.042, 0.006), bootMat);
-  nvgMount.position.set(0, 0.255, -0.142);
+  goggles.position.set(0, 0.165, -0.018);
 
-  // Comms earcups & boom mic
-  const earL = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.04, 12), bootMat);
-  earL.rotation.z = Math.PI / 2;
-  earL.position.set(-0.138, 0.15, 0.01);
-  const earR = earL.clone();
-  earR.position.x = 0.138;
-  head.add(neck, skull, helmetShell, helmetRim, visor, nvgMount, earL, earR);
+  // Flipped-up Wilcox dovetail mount + Dual PVS-31 Night Vision Goggles!
+  const nvgArm = new THREE.Mesh(makeRoundedBox(0.052, 0.055, 0.06, 0.006), darkNylon);
+  nvgArm.position.set(0, 0.258, -0.142);
+  for (const nx of [-0.034, 0.034]) {
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.095, 12), darkNylon);
+    tube.rotation.x = Math.PI / 3.2;
+    tube.position.set(nx, 0.295, -0.155);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.017, 12), nvgLensMat);
+    lens.position.set(nx, 0.318, -0.196);
+    lens.rotation.x = -Math.PI * 0.18;
+    head.add(tube, lens);
+  }
+
+  head.add(neck, skull, helmetShell, counterWeight, boom, goggles, nvgArm);
   torso.add(head);
 
-  // Tapered cylindrical articulated arms holding the rifle cleanly forward
+  // Contoured Articulated Arms (LatheGeometry biceps/forearms gripping rifle forward)
   const leftArm = new THREE.Group();
-  leftArm.position.set(-0.26, 0.44, -0.02);
-  const lPauldron = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), armorMat);
-  lPauldron.scale.set(0.95, 0.88, 1.1);
+  leftArm.position.set(-0.235, 0.445, -0.01);
+  const lShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.078, 12, 10), suitMat);
   if (isInfected) {
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.04, 0.46, 10), suitMat);
-    arm.position.y = -0.22;
-    leftArm.add(lPauldron, arm);
+    const arm = new THREE.Mesh(makeLimbLathe(0.056, 0.052, 0.04, 0.48, 12), suitMat);
+    arm.position.y = -0.23;
+    leftArm.add(lShoulder, arm);
     leftArm.rotation.x = -1.25;
   } else {
-    const lUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.048, 0.26, 10), suitMat);
-    lUpper.position.set(0, -0.12, -0.06);
-    lUpper.rotation.x = 0.65;
-    const lElbow = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), bootMat);
-    lElbow.position.set(0.02, -0.2, -0.12);
-    const lForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.038, 0.28, 10), gearMat);
+    const lUpper = new THREE.Mesh(makeLimbLathe(0.062, 0.058, 0.048, 0.27, 12), suitMat);
+    lUpper.position.set(0.01, -0.12, -0.055);
+    lUpper.rotation.x = 0.62;
+    const lElbow = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), darkNylon);
+    lElbow.position.set(0.025, -0.21, -0.12);
+    const lForearm = new THREE.Mesh(makeLimbLathe(0.05, 0.048, 0.036, 0.28, 12), suitMat);
     lForearm.position.set(0.14, -0.18, -0.22);
-    lForearm.rotation.set(1.38, 0, -0.55);
-    const lGlove = new THREE.Mesh(makeRoundedBox(0.085, 0.08, 0.1, 0.012), bootMat);
-    lGlove.position.set(0.24, -0.15, -0.34);
-    leftArm.add(lPauldron, lUpper, lElbow, lForearm, lGlove);
+    lForearm.rotation.set(1.38, 0, -0.58);
+    const lGlove = new THREE.Mesh(makeRoundedBox(0.072, 0.068, 0.09, 0.012), darkNylon);
+    lGlove.position.set(0.24, -0.15, -0.33);
+    leftArm.add(lShoulder, lUpper, lElbow, lForearm, lGlove);
   }
   torso.add(leftArm);
 
   const rightArm = new THREE.Group();
-  rightArm.position.set(0.26, 0.44, -0.02);
-  const rPauldron = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), armorMat);
-  rPauldron.scale.set(0.95, 0.88, 1.1);
+  rightArm.position.set(0.235, 0.445, -0.01);
+  const rShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.078, 12, 10), suitMat);
   if (isInfected) {
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.04, 0.46, 10), suitMat);
-    arm.position.y = -0.22;
-    rightArm.add(rPauldron, arm);
+    const arm = new THREE.Mesh(makeLimbLathe(0.056, 0.052, 0.04, 0.48, 12), suitMat);
+    arm.position.y = -0.23;
+    rightArm.add(rShoulder, arm);
     rightArm.rotation.x = -1.25;
   } else {
-    const rUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.048, 0.26, 10), suitMat);
-    rUpper.position.set(0, -0.12, -0.06);
-    rUpper.rotation.x = 0.65;
-    const rElbow = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), bootMat);
-    rElbow.position.set(-0.01, -0.2, -0.11);
-    const rForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.038, 0.25, 10), gearMat);
-    rForearm.position.set(-0.04, -0.18, -0.18);
+    const rUpper = new THREE.Mesh(makeLimbLathe(0.062, 0.058, 0.048, 0.27, 12), suitMat);
+    rUpper.position.set(-0.01, -0.12, -0.055);
+    rUpper.rotation.x = 0.62;
+    const rElbow = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), darkNylon);
+    rElbow.position.set(-0.015, -0.21, -0.11);
+    const rForearm = new THREE.Mesh(makeLimbLathe(0.05, 0.048, 0.036, 0.26, 12), suitMat);
+    rForearm.position.set(-0.045, -0.18, -0.185);
     rForearm.rotation.set(1.42, 0, 0.25);
-    const rGlove = new THREE.Mesh(makeRoundedBox(0.085, 0.08, 0.1, 0.012), bootMat);
-    rGlove.position.set(-0.07, -0.15, -0.26);
-    rightArm.add(rPauldron, rUpper, rElbow, rForearm, rGlove);
+    const rGlove = new THREE.Mesh(makeRoundedBox(0.072, 0.068, 0.09, 0.012), darkNylon);
+    rGlove.position.set(-0.068, -0.15, -0.26);
+    rightArm.add(rShoulder, rUpper, rElbow, rForearm, rGlove);
   }
   torso.add(rightArm);
 
-  // Weapon mount held cleanly in front of right shoulder
+  // Rifle mounted cleanly across right shoulder
   const weaponMount = new THREE.Group();
-  weaponMount.position.set(0.18, 0.31, -0.34);
+  weaponMount.position.set(0.165, 0.31, -0.34);
   let muzzlePoint = new THREE.Object3D();
   if (!isInfected) {
     const wRig = buildWeaponMesh(
       weaponId,
-      { optic: 'red_dot', muzzle: 'standard', barrel: 'standard', underbarrel: 'none', magazine: 'standard' },
+      { optic: 'holo', muzzle: 'standard', barrel: 'standard', underbarrel: 'none', magazine: 'standard' },
       'matte_carbon',
       textures,
       false
     );
-    wRig.group.scale.setScalar(1.08);
+    wRig.group.scale.setScalar(1.06);
     weaponMount.add(wRig.group);
     muzzlePoint = wRig.muzzlePoint;
   } else {
@@ -873,7 +925,7 @@ export function buildOperatorRig(
   }
   torso.add(weaponMount);
 
-  // Invisible simplified hitbox meshes (for fast accurate hit-zone raycasting)
+  // Invisible hit-zone raycast boxes
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
   const hitboxHead = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.34), hitMat);
   hitboxHead.position.set(0, 0.17, 0);
@@ -890,11 +942,8 @@ export function buildOperatorRig(
   hitboxLower.userData = { hitZone: 'lower_torso' };
   root.add(hitboxLower);
 
-  if (isInfected && infectedType === 'brute') {
-    root.scale.setScalar(1.24);
-  } else if (isInfected && infectedType === 'crawler') {
-    root.scale.set(0.95, 0.62, 1.15);
-  }
+  if (isInfected && infectedType === 'brute') root.scale.setScalar(1.24);
+  else if (isInfected && infectedType === 'crawler') root.scale.set(0.95, 0.62, 1.15);
 
   return {
     root,
@@ -916,6 +965,105 @@ export function buildOperatorRig(
   };
 }
 
+/**
+ * High-detail industrial port dressing props (oil drums, Euro pallets, traffic cones, sandbag walls).
+ */
+export function buildOilDrum(
+  variant: 'red_haz' | 'blue_ind' | 'olive_fuel',
+  textures: TextureFactory
+): THREE.Group {
+  const g = new THREE.Group();
+  const mat = textures.getBarrelMaterial(variant);
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x3b4046, roughness: 0.45, metalness: 0.78 });
+  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.88, 20), mat);
+  cyl.position.y = 0.44;
+  cyl.castShadow = true;
+  cyl.receiveShadow = true;
+  g.add(cyl);
+  for (const ry of [0.02, 0.29, 0.59, 0.86]) {
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.292, 0.014, 8, 20), rimMat);
+    hoop.rotation.x = Math.PI / 2;
+    hoop.position.y = ry;
+    g.add(hoop);
+  }
+  const bung = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 10), rimMat);
+  bung.position.set(0.14, 0.885, 0.08);
+  const ao = new THREE.Mesh(new THREE.CircleGeometry(0.45, 16), textures.getContactShadowMaterial());
+  ao.rotation.x = -Math.PI / 2;
+  ao.position.y = 0.018;
+  g.add(bung, ao);
+  return g;
+}
+
+export function buildEuroPallet(textures: TextureFactory): THREE.Group {
+  const g = new THREE.Group();
+  const wood = textures.getSurfaceMaterial('wood');
+  for (let i = -2; i <= 2; i++) {
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.026, 0.14), wood);
+    plank.position.set(0, 0.13, i * 0.165);
+    plank.castShadow = true;
+    plank.receiveShadow = true;
+    g.add(plank);
+  }
+  for (const bx of [-0.5, 0, 0.5]) {
+    for (const bz of [-0.32, 0, 0.32]) {
+      const blk = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.12), wood);
+      blk.position.set(bx, 0.06, bz);
+      g.add(blk);
+    }
+  }
+  for (const bz of [-0.32, 0, 0.32]) {
+    const runner = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.024, 0.12), wood);
+    runner.position.set(0, 0.012, bz);
+    g.add(runner);
+  }
+  return g;
+}
+
+export function buildTrafficCone(): THREE.Group {
+  const g = new THREE.Group();
+  const orange = new THREE.MeshStandardMaterial({ color: 0xd9561a, roughness: 0.52, metalness: 0.06 });
+  const base = new THREE.Mesh(
+    new THREE.BoxGeometry(0.38, 0.04, 0.38),
+    new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.85 })
+  );
+  base.position.y = 0.02;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.68, 16), orange);
+  cone.position.y = 0.36;
+  const collar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.065, 0.088, 0.11, 16, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0xe6e8ec, roughness: 0.3, metalness: 0.2 })
+  );
+  collar.position.y = 0.44;
+  g.add(base, cone, collar);
+  return g;
+}
+
+export function buildSandbagWall(length: number, textures: TextureFactory): THREE.Group {
+  const g = new THREE.Group();
+  const bagMat = textures.getFabricMaterial(0x7c7058, 0.94, 0.02);
+  const bagGeo = makeRoundedBox(0.56, 0.18, 0.32, 0.065);
+  const cols = Math.max(2, Math.round(length / 0.52));
+  for (let row = 0; row < 4; row++) {
+    const offset = (row % 2) * 0.24;
+    for (let c = 0; c < cols; c++) {
+      const bx = -length * 0.5 + 0.28 + c * 0.52 + offset * 0.6;
+      if (bx > length * 0.5 - 0.1) continue;
+      const bag = new THREE.Mesh(bagGeo, bagMat);
+      bag.position.set(bx, 0.09 + row * 0.165, ((row + c) % 2 === 0 ? 1 : -1) * 0.018);
+      bag.rotation.y = (((row * 7 + c * 13) % 11) - 5) * 0.018;
+      bag.castShadow = true;
+      bag.receiveShadow = true;
+      g.add(bag);
+    }
+  }
+  const ao = new THREE.Mesh(new THREE.PlaneGeometry(length + 0.5, 0.9), textures.getContactShadowMaterial());
+  ao.rotation.x = -Math.PI / 2;
+  ao.position.y = 0.018;
+  g.add(ao);
+  return g;
+}
+
 export function buildDestructibleProp(
   kind: DestructibleKind,
   w: number,
@@ -924,46 +1072,43 @@ export function buildDestructibleProp(
   textures: TextureFactory
 ): THREE.Group {
   const g = new THREE.Group();
-  const metalMat = textures.getSurfaceMaterial('metal');
+  const steelMat = textures.getGirderSteelMaterial();
 
   if (kind === 'glass') {
     const pane = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), textures.getSurfaceMaterial('glass'));
     pane.position.y = h * 0.5;
     g.add(pane);
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.1, d + 0.1), metalMat);
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.1, d + 0.1), steelMat);
     frameTop.position.y = h;
-    const frameBot = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.12, d + 0.1), metalMat);
+    const frameBot = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.12, d + 0.1), steelMat);
     frameBot.position.y = 0.06;
     g.add(frameTop, frameBot);
-    // Vertical aluminum mullions
     const span = Math.max(w, d);
     const mullionCount = Math.max(2, Math.floor(span / 1.4));
     for (let i = 0; i <= mullionCount; i++) {
       const f = i / mullionCount - 0.5;
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.08, h, 0.08), metalMat);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.08, h, 0.08), steelMat);
       if (d > w) m.position.set(0, h * 0.5, f * d);
       else m.position.set(f * w, h * 0.5, 0);
       g.add(m);
     }
   } else if (kind === 'crate') {
-    const body = new THREE.Mesh(makeRoundedBox(w, h, d, 0.02), textures.getSurfaceMaterial('wood'));
+    const body = new THREE.Mesh(makeRoundedBox(w, h, d, 0.025), textures.getSurfaceMaterial('wood'));
     body.position.y = h * 0.5;
     body.castShadow = true;
     body.receiveShadow = true;
     g.add(body);
-    // Galvanized corner brackets + steel strap bands
-    const bandTop = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, 0.08, d + 0.03), metalMat);
-    bandTop.position.y = h * 0.85;
-    const bandBot = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, 0.08, d + 0.03), metalMat);
-    bandBot.position.y = h * 0.15;
-    g.add(bandTop, bandBot);
-    // Ground AO contact skirt
-    const skirt = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.45, d + 0.45), textures.getContactShadowMaterial());
+    for (const by of [0.16, 0.84]) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, 0.075, d + 0.03), steelMat);
+      band.position.y = h * by;
+      g.add(band);
+    }
+    const skirt = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.5, d + 0.5), textures.getContactShadowMaterial());
     skirt.rotation.x = -Math.PI / 2;
-    skirt.position.y = 0.02;
+    skirt.position.y = 0.018;
     g.add(skirt);
   } else if (kind === 'barrier') {
-    // True sloped concrete Jersey barrier profile using ExtrudeGeometry
+    // True sloped concrete Jersey barrier with forklift lifting slots & orange chevron tabs
     const hw = d * 0.5;
     const shape = new THREE.Shape();
     shape.moveTo(-hw, 0);
@@ -976,8 +1121,8 @@ export function buildDestructibleProp(
     const ext = new THREE.ExtrudeGeometry(shape, {
       depth: w,
       bevelEnabled: true,
-      bevelThickness: 0.02,
-      bevelSize: 0.02,
+      bevelThickness: 0.024,
+      bevelSize: 0.024,
       bevelSegments: 2,
     });
     ext.center();
@@ -986,38 +1131,39 @@ export function buildDestructibleProp(
     body.position.y = h * 0.5;
     body.castShadow = true;
     body.receiveShadow = true;
-    const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(w * 0.94, h * 0.22, d * 0.48),
-      textures.getSurfaceMaterial('caution')
-    );
-    stripe.position.y = h * 0.78;
-    const skirt = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.5, d + 0.55), textures.getContactShadowMaterial());
+    const orangeMat = new THREE.MeshStandardMaterial({ color: 0xc95a1e, roughness: 0.45, metalness: 0.15 });
+    for (const mx of [-w * 0.34, w * 0.34]) {
+      const tab = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, d * 0.49), orangeMat);
+      tab.position.set(mx, h * 0.85, 0);
+      g.add(tab);
+    }
+    const skirt = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.6, d + 0.65), textures.getContactShadowMaterial());
     skirt.rotation.x = -Math.PI / 2;
-    skirt.position.y = 0.02;
-    g.add(body, stripe, skirt);
+    skirt.position.y = 0.018;
+    g.add(body, skirt);
   } else {
-    // Pressurized industrial amber plasma conduit with steel flange collars & pressure cap
+    // Pressurized industrial tank/conduit
     const cyl = new THREE.Mesh(
-      new THREE.CylinderGeometry(w * 0.42, w * 0.46, h * 0.88, 16),
+      new THREE.CylinderGeometry(w * 0.42, w * 0.46, h * 0.88, 20),
       textures.getSurfaceMaterial('conduit')
     );
     cyl.position.y = h * 0.48;
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(w * 0.42, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
-      metalMat
+      new THREE.SphereGeometry(w * 0.42, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      steelMat
     );
     dome.position.y = h * 0.92;
-    const foot = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.58, w * 0.62, 0.16, 16), metalMat);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.58, w * 0.62, 0.16, 18), steelMat);
     foot.position.y = 0.08;
     for (const ry of [0.32, 0.68]) {
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(w * 0.45, 0.035, 8, 18), metalMat);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(w * 0.45, 0.036, 8, 20), steelMat);
       collar.rotation.x = Math.PI / 2;
       collar.position.y = h * ry;
       g.add(collar);
     }
-    const skirt = new THREE.Mesh(new THREE.CircleGeometry(w * 0.85, 16), textures.getContactShadowMaterial());
+    const skirt = new THREE.Mesh(new THREE.CircleGeometry(w * 0.88, 18), textures.getContactShadowMaterial());
     skirt.rotation.x = -Math.PI / 2;
-    skirt.position.y = 0.02;
+    skirt.position.y = 0.018;
     g.add(cyl, dome, foot, skirt);
   }
   return g;
@@ -1025,53 +1171,52 @@ export function buildDestructibleProp(
 
 export function buildAutoTurret(faction: FactionId, textures: TextureFactory): TurretRig {
   const root = new THREE.Group();
-  const metal = textures.getSurfaceMaterial('metal');
+  const metal = textures.getGirderSteelMaterial();
   const accentColor = faction === 'helio' ? 0xf59e0b : 0xef4444;
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentColor,
     emissive: new THREE.Color(accentColor),
-    emissiveIntensity: 0.9,
+    emissiveIntensity: 0.75,
     roughness: 0.25,
     metalness: 0.7,
   });
 
-  // Heavy articulated tripod legs with ground footpads
   for (let i = 0; i < 3; i++) {
     const ang = (i / 3) * Math.PI * 2;
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.048, 0.96, 10), metal);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.048, 0.96, 12), metal);
     leg.position.set(Math.cos(ang) * 0.32, 0.42, Math.sin(ang) * 0.32);
     leg.rotation.z = Math.cos(ang) * 0.42;
     leg.rotation.x = -Math.sin(ang) * 0.42;
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.04, 10), metal);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.04, 12), metal);
     pad.position.set(Math.cos(ang) * 0.5, 0.02, Math.sin(ang) * 0.5);
     root.add(leg, pad);
   }
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.24, 14), metal);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.24, 16), metal);
   hub.position.y = 0.86;
   root.add(hub);
 
   const head = new THREE.Group();
   head.position.y = 1.1;
-  const housing = new THREE.Mesh(makeRoundedBox(0.38, 0.26, 0.52, 0.02), metal);
+  const housing = new THREE.Mesh(makeRoundedBox(0.38, 0.26, 0.52, 0.024), metal);
   const sensor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, 0.05), accentMat);
   sensor.position.set(0, 0.06, -0.26);
   const barrel = new THREE.Group();
   for (const bx of [-0.075, 0.075]) {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.62, 10), metal);
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.62, 12), metal);
     b.rotation.x = Math.PI / 2;
     b.position.set(bx, -0.02, -0.48);
-    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.26, 10), metal);
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.26, 12), metal);
     shroud.rotation.x = Math.PI / 2;
     shroud.position.set(bx, -0.02, -0.34);
     barrel.add(b, shroud);
   }
 
-  const laserGeo = new THREE.CylinderGeometry(0.006, 0.006, 18, 6);
+  const laserGeo = new THREE.CylinderGeometry(0.005, 0.005, 18, 6);
   laserGeo.rotateX(Math.PI / 2);
   laserGeo.translate(0, 0, -9);
   const laser = new THREE.Mesh(
     laserGeo,
-    new THREE.MeshBasicMaterial({ color: accentColor, transparent: true, opacity: 0.42, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: accentColor, transparent: true, opacity: 0.35, depthWrite: false })
   );
   laser.position.set(0, 0.06, -0.27);
 
@@ -1087,14 +1232,13 @@ export function buildAutoTurret(faction: FactionId, textures: TextureFactory): T
 export function buildReconDrone(faction: FactionId): THREE.Group {
   const g = new THREE.Group();
   const bodyMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1b222c,
-    roughness: 0.34,
-    metalness: 0.82,
-    clearcoat: 0.25,
+    color: 0x262c34,
+    roughness: 0.38,
+    metalness: 0.78,
+    clearcoat: 0.22,
   });
   const glowColor = faction === 'helio' ? 0x22d3ee : 0xef4444;
   const glowMat = new THREE.MeshBasicMaterial({ color: glowColor });
-
   const hull = new THREE.Mesh(makeRoundedBox(1.15, 0.26, 2.2, 0.04), bodyMat);
   const wings = new THREE.Mesh(makeRoundedBox(3.8, 0.09, 0.62, 0.02), bodyMat);
   wings.position.z = -0.08;
@@ -1117,13 +1261,13 @@ export function buildDomFlagBeacon(label: 'A' | 'B' | 'C', radius: number): {
 } {
   const group = new THREE.Group();
   const basePlate = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.55, 0.68, 0.14, 16),
-    new THREE.MeshStandardMaterial({ color: 0x252e3a, roughness: 0.42, metalness: 0.78 })
+    new THREE.CylinderGeometry(0.55, 0.68, 0.14, 18),
+    new THREE.MeshStandardMaterial({ color: 0x2b323b, roughness: 0.52, metalness: 0.72 })
   );
   basePlate.position.y = 0.07;
   const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.065, 0.09, 3.8, 10),
-    new THREE.MeshStandardMaterial({ color: 0x2b3440, roughness: 0.36, metalness: 0.82 })
+    new THREE.CylinderGeometry(0.06, 0.085, 3.8, 12),
+    new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.4, metalness: 0.8 })
   );
   pole.position.y = 1.9;
   group.add(basePlate, pole);
@@ -1131,11 +1275,11 @@ export function buildDomFlagBeacon(label: 'A' | 'B' | 'C', radius: number): {
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.55,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(radius - 0.18, radius, 48), ringMat);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(radius - 0.16, radius, 48), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.05;
   group.add(ring);
@@ -1143,18 +1287,15 @@ export function buildDomFlagBeacon(label: 'A' | 'B' | 'C', radius: number): {
   const beamMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.12,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.55, 0.88, 8.5, 16, 1, true),
-    beamMat
-  );
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.85, 8.5, 16, 1, true), beamMat);
   beam.position.y = 4.25;
   group.add(beam);
 
-  const top = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), ringMat);
+  const top = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), ringMat);
   top.position.y = 4.05;
   top.name = `FlagMarker_${label}`;
   group.add(top);

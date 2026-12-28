@@ -63,12 +63,12 @@ function makeCanvas(size = 512): [HTMLCanvasElement, CanvasRenderingContext2D] {
 function buildNormalFromHeight(heightCanvas: HTMLCanvasElement, strength = 2.5): HTMLCanvasElement {
   const w = heightCanvas.width;
   const h = heightCanvas.height;
-  const srcCtx = heightCanvas.getContext('2d')!;
+  const srcCtx = heightCanvas.getContext('2d', { willReadFrequently: true })!;
   const src = srcCtx.getImageData(0, 0, w, h).data;
   const outCanvas = document.createElement('canvas');
   outCanvas.width = w;
   outCanvas.height = h;
-  const outCtx = outCanvas.getContext('2d')!;
+  const outCtx = outCanvas.getContext('2d', { willReadFrequently: true })!;
   const outImg = outCtx.createImageData(w, h);
   const dst = outImg.data;
 
@@ -109,11 +109,14 @@ export class TextureFactory {
   private materialCache = new Map<MaterialSurface, THREE.MeshStandardMaterial>();
   private camoCache = new Map<CamoId, THREE.MeshStandardMaterial>();
   private fabricCache = new Map<string, THREE.MeshStandardMaterial>();
+  private extraMatCache = new Map<string, THREE.Material>();
   private texturesToDispose: THREE.Texture[] = [];
   private materialsToDispose: THREE.Material[] = [];
   private maxAnisotropy = 1;
   private contactShadowMat: THREE.MeshBasicMaterial | null = null;
   private waterNormalTex: THREE.CanvasTexture | null = null;
+  public skyUniforms: { uTime: { value: number } } | null = null;
+  public waterUniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 } } | null = null;
 
   constructor(maxAnisotropy = 4) {
     this.maxAnisotropy = Math.max(1, maxAnisotropy);
@@ -311,18 +314,18 @@ export class TextureFactory {
             const stain = Math.max(0, fbmTileable(u, v, 6, 3, 307) - 0.58) * 1.4;
             const grit = (hash2d(x, y, 17) - 0.5) * 0.08;
 
-            // Concrete albedo: weathered poured marine concrete (mid-dark, damp areas darker)
-            let lum = 0.48 + (macro - 0.5) * 0.16 + (micro - 0.5) * 0.08 + grit;
-            lum *= 1 - isDamp * 0.28 - stain * 0.22;
-            const r = Math.min(255, Math.max(0, Math.round((lum + stain * 0.03) * 255)));
+            // Concrete albedo: rich weathered marine poured concrete with silt & glossy rain puddles
+            let lum = 0.45 + (macro - 0.5) * 0.22 + (micro - 0.5) * 0.1 + grit;
+            lum *= 1 - isDamp * 0.34 - stain * 0.26;
+            const r = Math.min(255, Math.max(0, Math.round((lum + stain * 0.035) * 255)));
             const g = Math.min(255, Math.max(0, Math.round((lum + 0.008) * 255)));
-            const b = Math.min(255, Math.max(0, Math.round((lum + 0.018 + isDamp * 0.015) * 255)));
+            const b = Math.min(255, Math.max(0, Math.round((lum + 0.016 + isDamp * 0.02) * 255)));
 
-            // Heightfield (puddles flatten smooth)
-            const hVal = isDamp > 0.55 ? 112 : Math.round((macro * 0.5 + micro * 0.5 + grit) * 220);
+            // Heightfield (puddles flatten mirror-smooth)
+            const hVal = isDamp > 0.5 ? 114 : Math.round((macro * 0.45 + micro * 0.55 + grit) * 228);
 
-            // Roughness: dry concrete ~0.9, damp puddles drop to ~0.18 glossy!
-            const roughVal = Math.round((0.9 - isDamp * 0.72 + (micro - 0.5) * 0.1) * 255);
+            // Roughness: dry concrete ~0.92, wet rain puddles mirror-smooth ~0.06!
+            const roughVal = Math.round((0.92 - isDamp * 0.86 + (micro - 0.5) * 0.09) * 255);
 
             const idx = (y * S + x) * 4;
             cImg.data[idx] = r;
@@ -335,7 +338,7 @@ export class TextureFactory {
             hImg.data[idx + 2] = hVal;
             hImg.data[idx + 3] = 255;
 
-            const rv = Math.min(255, Math.max(20, roughVal));
+            const rv = Math.min(255, Math.max(14, roughVal));
             rImg.data[idx] = rv;
             rImg.data[idx + 1] = rv;
             rImg.data[idx + 2] = rv;
@@ -346,10 +349,10 @@ export class TextureFactory {
         hctx.putImageData(hImg, 0, 0);
         rmctx.putImageData(rImg, 0, 0);
 
-        // Expansion joints + subtle grime bleed + hairline crack
-        ctx.strokeStyle = 'rgba(26,30,36,0.72)';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(2, 2, S - 4, S - 4);
+        // Subtle weathered expansion joints (NOT thick black game-grid stripes!)
+        ctx.strokeStyle = 'rgba(34,37,42,0.28)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, S - 2, S - 2);
         ctx.beginPath();
         ctx.moveTo(0, S / 2);
         ctx.lineTo(S, S / 2);
@@ -357,12 +360,15 @@ export class TextureFactory {
         ctx.lineTo(S / 2, S);
         ctx.stroke();
 
-        // Ambient grime shadow beside joints
-        ctx.strokeStyle = 'rgba(22,26,32,0.18)';
-        ctx.lineWidth = 14;
+        // Soft organic damp silt bleed & faint tire track wear
+        ctx.strokeStyle = 'rgba(20,23,28,0.12)';
+        ctx.lineWidth = 10;
         ctx.strokeRect(4, 4, S - 8, S - 8);
+        ctx.fillStyle = 'rgba(18,20,24,0.06)';
+        ctx.fillRect(0, 96, S, 36);
+        ctx.fillRect(0, 340, S, 34);
 
-        hctx.strokeStyle = '#181818';
+        hctx.strokeStyle = '#3c3c3c';
         hctx.lineWidth = 6;
         hctx.strokeRect(2, 2, S - 4, S - 4);
         hctx.beginPath();
@@ -1069,91 +1075,719 @@ export class TextureFactory {
   }
 
   /**
-   * Photorealistic atmospheric scattering sky dome with solar halo & sunlit layered cumulus clouds.
+   * Real-time GLSL Rayleigh/Mie atmospheric scattering sky dome with razor-sharp sun disc,
+   * horizon haze, and animated multi-octave volumetric FBM clouds.
    */
-  public createSkyDome(topHex: string, horizonHex: string): THREE.Mesh {
-    const W = 1024;
-    const H = 512;
-    const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
-    const ctx = c.getContext('2d')!;
+  public createSkyDome(topHex: string, horizonHex: string, sunDirVec?: THREE.Vector3): THREE.Mesh {
+    const uTime = { value: 0 };
+    this.skyUniforms = { uTime };
+    const sDir = sunDirVec ? sunDirVec.clone().normalize() : new THREE.Vector3(0.55, 0.42, -0.72).normalize();
+    const topCol = new THREE.Color(topHex);
+    const horCol = new THREE.Color(horizonHex);
 
-    // Deep atmospheric scattering gradient
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, topHex);
-    g.addColorStop(0.32, '#2d4b66');
-    g.addColorStop(0.49, horizonHex);
-    g.addColorStop(0.54, '#6d7b85');
-    g.addColorStop(0.62, '#1f2832');
-    g.addColorStop(1, '#0b1016');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
-    // Warm golden solar Mie scattering glow
-    const sunX = W * 0.68;
-    const sunY = H * 0.36;
-    const halo = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 220);
-    halo.addColorStop(0, 'rgba(255,244,214,0.92)');
-    halo.addColorStop(0.1, 'rgba(255,212,148,0.58)');
-    halo.addColorStop(0.38, 'rgba(255,180,108,0.16)');
-    halo.addColorStop(1, 'rgba(255,180,108,0)');
-    ctx.fillStyle = halo;
-    ctx.fillRect(sunX - 240, sunY - 240, 480, 480);
-
-    // Volumetric multi-octave FBM clouds (soft, sunlit near solar azimuth, zero hard ellipse rings)
-    const cloudCanvas = document.createElement('canvas');
-    cloudCanvas.width = 512;
-    cloudCanvas.height = 256;
-    const clCtx = cloudCanvas.getContext('2d')!;
-    const clImg = clCtx.createImageData(512, 256);
-    const data = clImg.data;
-    for (let y = 0; y < 256; y++) {
-      const v = y / 256;
-      // Only paint clouds between upper sky (v~0.08) and horizon haze (v~0.50)
-      const bandMask = Math.max(0, 1 - Math.abs(v - 0.34) / 0.2);
-      const smoothBand = bandMask * bandMask * (3 - 2 * bandMask);
-      if (smoothBand <= 0.002) continue;
-      for (let x = 0; x < 512; x++) {
-        const u = x / 512;
-        const n1 = fbmTileable(u, v * 1.8, 7, 4, 421);
-        const n2 = fbmTileable(u + 0.37, v * 2.1, 14, 3, 733);
-        const density = Math.max(0, (n1 * 0.68 + n2 * 0.32 - 0.36) * 2.6) * smoothBand;
-        if (density <= 0.01) continue;
-        // Directional sun-facing warm glow & cooler shadowed cloud undersides
-        const du = Math.min(Math.abs(u - 0.68), 1 - Math.abs(u - 0.68));
-        const dv = Math.abs(v - 0.36);
-        const sunNear = Math.max(0, 1 - Math.hypot(du * 1.6, dv * 2.4) / 0.55);
-        const shade = Math.max(0, Math.min(1, 0.45 + (0.42 - v) * 1.6 + (n2 - 0.45) * 0.8));
-        const rr = Math.round(68 + shade * 145 + sunNear * 65);
-        const gg = Math.round(80 + shade * 142 + sunNear * 42);
-        const bb = Math.round(98 + shade * 135 + sunNear * 8);
-        const aa = Math.round(Math.min(0.68, density * 0.58) * 255);
-        const idx = (y * 512 + x) * 4;
-        data[idx] = Math.min(255, rr);
-        data[idx + 1] = Math.min(255, gg);
-        data[idx + 2] = Math.min(255, bb);
-        data[idx + 3] = aa;
-      }
-    }
-    clCtx.putImageData(clImg, 0, 0);
-    ctx.drawImage(cloudCanvas, 0, 0, W, H);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = this.maxAnisotropy;
-    this.texturesToDispose.push(tex);
-
-    const geo = new THREE.SphereGeometry(225, 32, 20);
-    const mat = new THREE.MeshBasicMaterial({
-      map: tex,
+    const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
+      uniforms: {
+        uTime,
+        uSunDir: { value: sDir },
+        uTopColor: { value: topCol },
+        uHorizonColor: { value: horCol },
+        uSunColor: { value: new THREE.Color('#fff0cf') },
+        uGroundColor: { value: new THREE.Color('#161c24') },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uSunColor;
+        uniform vec3 uGroundColor;
+        varying vec3 vWorldDir;
+
+        float hash2(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash2(i + vec2(0.0, 0.0)), hash2(i + vec2(1.0, 0.0)), u.x),
+            mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 5; i++) {
+            v += a * vnoise(p);
+            p = rot * p * 2.05 + vec2(1.7, 9.2);
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          float h = dir.y;
+          float skyT = pow(max(h, 0.0), 0.52);
+          vec3 col = mix(uHorizonColor, uTopColor, skyT);
+
+          // Rayleigh horizon scattering warmth
+          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+          float mieHalo = pow(sunDot, 6.0) * 0.42 + pow(sunDot, 48.0) * 0.65;
+          float sunDisc = smoothstep(0.9985, 0.9996, sunDot) * 2.8;
+          col += mix(vec3(1.0, 0.68, 0.36), uSunColor, pow(sunDot, 2.0)) * (mieHalo + sunDisc);
+
+          // Volumetric drifting sunlit coastal cumulus clouds
+          if (h > 0.02) {
+            vec2 cloudUV = dir.xz / (h + 0.22) * 1.15 + vec2(uTime * 0.006, uTime * 0.0025);
+            float baseC = fbm(cloudUV);
+            float detailC = fbm(cloudUV * 2.2 - vec2(uTime * 0.009, 0.0));
+            float density = smoothstep(0.49, 0.86, baseC * 0.78 + detailC * 0.28);
+            float fade = smoothstep(0.02, 0.2, h) * (1.0 - smoothstep(0.7, 0.98, h) * 0.25);
+            density *= fade * 0.62;
+
+            // Warm sunlit cloud tops with bright blue-grey coastal shadow undersides
+            float lightSample = smoothstep(0.32, 0.74, baseC * 0.9 + pow(sunDot, 2.5) * 0.42);
+            vec3 cloudDark = mix(vec3(0.56, 0.63, 0.71), uHorizonColor * 0.92, 0.45);
+            vec3 cloudLit = mix(vec3(0.95, 0.95, 0.96), vec3(1.0, 0.88, 0.72), pow(sunDot, 1.8));
+            vec3 cloudCol = mix(cloudDark, cloudLit, lightSample) + uSunColor * pow(sunDot, 8.0) * 0.32;
+            col = mix(col, cloudCol, density);
+          }
+
+          // Atmospheric horizon mist & ground bounce below horizon
+          float horBand = exp(-abs(h) * 11.0) * 0.38;
+          col = mix(col, uHorizonColor * 1.04, horBand);
+          if (h < 0.0) {
+            col = mix(uHorizonColor * 0.7, uGroundColor, smoothstep(0.0, -0.25, h));
+          }
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
     });
-    const mesh = new THREE.Mesh(geo, mat);
+    this.materialsToDispose.push(mat);
+
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(235, 40, 24), mat);
     mesh.name = 'SkyDome';
     return mesh;
+  }
+
+  /**
+   * Custom GLSL Fresnel water shader with multi-wave ripples, golden sun specular shimmer,
+   * murky depth tint, and foam highlight along basin edges.
+   */
+  public createRealisticWaterMaterial(
+    sunDirVec: THREE.Vector3,
+    sunHex = '#ffd7a0',
+    skyHex = '#6c8ea8'
+  ): THREE.ShaderMaterial {
+    const uTime = { value: 0 };
+    const uSunDir = { value: sunDirVec.clone().normalize() };
+    this.waterUniforms = { uTime, uSunDir };
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      uniforms: {
+        uTime,
+        uSunDir,
+        uSunColor: { value: new THREE.Color(sunHex) },
+        uSkyColor: { value: new THREE.Color(skyHex) },
+        uDeepColor: { value: new THREE.Color('#0a222d') },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uSkyColor;
+        uniform vec3 uDeepColor;
+        varying vec3 vWorldPos;
+        varying vec2 vUv;
+
+        float wave(vec2 p, vec2 dir, float freq, float speed) {
+          return sin(dot(p, dir) * freq + uTime * speed);
+        }
+
+        void main() {
+          vec2 p = vWorldPos.xz;
+          float h1 = wave(p, normalize(vec2(1.0, 0.45)), 1.9, 1.5);
+          float h2 = wave(p, normalize(vec2(-0.65, 1.0)), 2.8, 2.1);
+          float h3 = wave(p, normalize(vec2(0.35, -0.95)), 5.4, 2.9);
+          float h4 = wave(p, normalize(vec2(-0.9, -0.35)), 9.2, 3.6);
+          vec2 grad = vec2(
+            h1 * 0.08 - h2 * 0.06 + h3 * 0.035 - h4 * 0.02,
+            h1 * 0.035 + h2 * 0.09 - h3 * 0.04 + h4 * 0.015
+          );
+          vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(uSunDir);
+          vec3 H = normalize(L + V);
+
+          // Schlick Fresnel reflection
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+          fresnel = mix(0.08, 0.92, fresnel);
+
+          // Reflected sky + crisp sun glints
+          vec3 skyRefl = uSkyColor * (0.78 + 0.35 * max(reflect(-V, N).y, 0.0));
+          float spec = pow(max(dot(N, H), 0.0), 180.0) * 3.5 + pow(max(dot(N, H), 0.0), 28.0) * 0.35;
+          vec3 col = mix(uDeepColor, skyRefl, fresnel) + uSunColor * spec;
+
+          // Subtle basin concrete edge foam
+          float edgeX = min(vUv.x, 1.0 - vUv.x);
+          float edgeY = min(vUv.y, 1.0 - vUv.y);
+          float edge = smoothstep(0.055, 0.005, min(edgeX, edgeY));
+          float foamNoise = 0.55 + 0.45 * sin(p.x * 5.0 + p.y * 4.0 + uTime * 1.4);
+          col = mix(col, vec3(0.76, 0.8, 0.82), edge * foamNoise * 0.55);
+
+          gl_FragColor = vec4(col, mix(0.84, 0.96, fresnel));
+        }
+      `,
+    });
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Authentic military camo / tactical ripstop fabric PBR textures (MultiCam, Urban Slate, Ranger Green).
+   */
+  public getCamoFabricMaterial(
+    variant: 'multicam' | 'slate_tactical' | 'ranger_green' | 'infected'
+  ): THREE.MeshStandardMaterial {
+    const key = `camofab_${variant}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const r = seededRand(variant === 'multicam' ? 111 : variant === 'ranger_green' ? 222 : 333);
+
+    const palettes: Record<string, string[]> = {
+      multicam: ['#7a7259', '#565942', '#3f3d2d', '#a39778', '#685944'],
+      slate_tactical: ['#3c4652', '#2d3540', '#4f5b69', '#252c35', '#5a6674'],
+      ranger_green: ['#424f3c', '#303b2c', '#54614b', '#262e23', '#605a46'],
+      infected: ['#231b24', '#311f24', '#1a161b', '#3f2c27', '#2b202e'],
+    };
+    const pal = palettes[variant];
+    ctx.fillStyle = pal[0];
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#808080';
+    hctx.fillRect(0, 0, S, S);
+
+    // Organic blotch camouflage shapes
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = pal[1 + Math.floor(r() * (pal.length - 1))];
+      const cx = r() * S;
+      const cy = r() * S;
+      const rw = 12 + r() * 44;
+      const rh = 8 + r() * 24;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(r() * Math.PI);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rw, rh, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Ripstop woven cross-hatch micro-texture + soft stitched grain
+    const img = ctx.getImageData(0, 0, S, S);
+    const hImg = hctx.getImageData(0, 0, S, S);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const rip = (x % 16 === 0 || y % 16 === 0) ? 1.05 : 1.0;
+        const weave = ((x + y) % 2 === 0 ? 0.965 : 1.035) * rip;
+        const idx = (y * S + x) * 4;
+        img.data[idx] = Math.min(255, Math.round(img.data[idx] * weave));
+        img.data[idx + 1] = Math.min(255, Math.round(img.data[idx + 1] * weave));
+        img.data[idx + 2] = Math.min(255, Math.round(img.data[idx + 2] * weave));
+        const hv = Math.min(255, Math.max(0, Math.round(128 + (weave - 1.0) * 420)));
+        hImg.data[idx] = hv;
+        hImg.data[idx + 1] = hv;
+        hImg.data[idx + 2] = hv;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    hctx.putImageData(hImg, 0, 0);
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true, 2, 2),
+      normalMap: this.wrapTex(buildNormalFromHeight(h, 2.2), false, 2, 2),
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.92,
+      metalness: 0.04,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Micro-scratched anodized aluminum / Parkerized steel / FDE Cerakote weapon finishes.
+   */
+  public getWeaponMetalMaterial(
+    finish: 'anodized' | 'parkerized' | 'fde' | 'stainless'
+  ): THREE.MeshPhysicalMaterial {
+    const key = `wpn_${finish}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshPhysicalMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const r = seededRand(finish === 'anodized' ? 401 : finish === 'fde' ? 402 : finish === 'stainless' ? 403 : 404);
+
+    const base =
+      finish === 'fde' ? '#8c7a62' : finish === 'stainless' ? '#a0a9b2' : finish === 'anodized' ? '#414a55' : '#353c46';
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#808080';
+    hctx.fillRect(0, 0, S, S);
+
+    // Fine CNC horizontal brushing streaks
+    for (let i = 0; i < 650; i++) {
+      const y = r() * S;
+      const len = 18 + r() * 90;
+      const x = r() * S;
+      ctx.fillStyle = r() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.055)';
+      ctx.fillRect(x, y, len, 1);
+      hctx.fillStyle = r() > 0.5 ? '#8e8e8e' : '#727272';
+      hctx.fillRect(x, y, len, 1);
+    }
+
+    // Subtle holster wear & tiny dings
+    for (let i = 0; i < 48; i++) {
+      ctx.fillStyle = 'rgba(200,210,222,0.08)';
+      ctx.fillRect(r() * S, r() * S, 2 + r() * 8, 1.5);
+    }
+
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(buildNormalFromHeight(h, 1.3), false),
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughness: finish === 'stainless' ? 0.22 : finish === 'fde' ? 0.52 : finish === 'anodized' ? 0.34 : 0.44,
+      metalness: finish === 'fde' ? 0.28 : finish === 'stainless' ? 0.94 : 0.86,
+      clearcoat: finish === 'anodized' ? 0.22 : 0.08,
+      clearcoatRoughness: 0.36,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Weathered dark structural bridge/crane girder steel with rivets & zero moire sparkle.
+   */
+  public getGirderSteelMaterial(): THREE.MeshStandardMaterial {
+    const key = 'girder_steel';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const r = seededRand(515);
+    ctx.fillStyle = '#2d353e';
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#808080';
+    hctx.fillRect(0, 0, S, S);
+
+    // Subtle matte paint weathering
+    for (let i = 0; i < 400; i++) {
+      ctx.fillStyle = r() > 0.65 ? 'rgba(110,72,44,0.08)' : r() > 0.3 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.06)';
+      ctx.fillRect(r() * S, r() * S, 10 + r() * 38, 6 + r() * 24);
+    }
+    // Panel seam & rivet lines
+    ctx.strokeStyle = 'rgba(16,20,26,0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, S - 2, S - 2);
+    for (let i = 16; i < S; i += 32) {
+      ctx.fillStyle = 'rgba(18,22,28,0.55)';
+      ctx.beginPath();
+      ctx.arc(i, 12, 3, 0, Math.PI * 2);
+      ctx.arc(i, S - 12, 3, 0, Math.PI * 2);
+      ctx.fill();
+      hctx.fillStyle = '#c8c8c8';
+      hctx.beginPath();
+      hctx.arc(i, 12, 3, 0, Math.PI * 2);
+      hctx.arc(i, S - 12, 3, 0, Math.PI * 2);
+      hctx.fill();
+    }
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true, 2, 1),
+      normalMap: this.wrapTex(buildNormalFromHeight(h, 1.5), false, 2, 1),
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      roughness: 0.62,
+      metalness: 0.66,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Realistic glass curtain-wall skyscraper facade with lit/dark offices, mullions & blinds.
+   */
+  public getSkyscraperFacadeMaterial(variant = 0): THREE.MeshStandardMaterial {
+    const key = `facade_${variant}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    const [e, ectx] = makeCanvas(S);
+    const r = seededRand(880 + variant * 43);
+
+    // Concrete/aluminum frame grid
+    ctx.fillStyle = variant % 2 === 0 ? '#27313c' : '#31363d';
+    ctx.fillRect(0, 0, S, S);
+    ectx.fillStyle = '#000000';
+    ectx.fillRect(0, 0, S, S);
+
+    const cols = 8;
+    const rows = 12;
+    const cw = S / cols;
+    const rh = S / rows;
+    for (let gy = 0; gy < rows; gy++) {
+      for (let gx = 0; gx < cols; gx++) {
+        const lit = r() > 0.72;
+        const warm = r() > 0.35;
+        const x0 = gx * cw + 3;
+        const y0 = gy * rh + 4;
+        if (lit) {
+          ctx.fillStyle = warm ? '#d8b482' : '#9cc3de';
+          ectx.fillStyle = warm ? '#785a30' : '#36556e';
+          ectx.fillRect(x0, y0, cw - 6, rh - 8);
+        } else {
+          const lum = 36 + Math.floor(r() * 24);
+          ctx.fillStyle = `rgb(${lum},${lum + 10},${lum + 22})`;
+        }
+        ctx.fillRect(x0, y0, cw - 6, rh - 8);
+        // Subtle window blind line
+        if (r() > 0.45) {
+          ctx.fillStyle = 'rgba(18,22,28,0.45)';
+          ctx.fillRect(x0, y0, cw - 6, (rh - 8) * (0.2 + r() * 0.3));
+        }
+      }
+    }
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true, 1, 2),
+      emissive: 0xffffff,
+      emissiveMap: this.wrapTex(e, true, 1, 2),
+      emissiveIntensity: 0.7,
+      roughness: 0.28,
+      metalness: 0.72,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * 200L ribbed steel industrial barrel material with hazardous stenciling & rust streaks.
+   */
+  public getBarrelMaterial(variant: 'red_haz' | 'blue_ind' | 'olive_fuel'): THREE.MeshStandardMaterial {
+    const key = `barrel_${variant}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    const r = seededRand(variant === 'red_haz' ? 601 : variant === 'blue_ind' ? 602 : 603);
+    const base = variant === 'red_haz' ? '#7a2521' : variant === 'blue_ind' ? '#254a6b' : '#3d4a34';
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, S, S);
+
+    // Middle contrast stripe
+    ctx.fillStyle = variant === 'red_haz' ? '#c8a85a' : '#cfd6dc';
+    ctx.fillRect(0, 98, S, 48);
+    ctx.fillStyle = '#1d2228';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText(variant === 'red_haz' ? 'FLAMMABLE' : variant === 'blue_ind' ? 'COOLANT' : 'DIESEL JP-8', 48, 128);
+
+    // Rust & scuff marks
+    for (let i = 0; i < 240; i++) {
+      ctx.fillStyle = r() > 0.45 ? 'rgba(68,40,22,0.28)' : 'rgba(22,24,28,0.22)';
+      ctx.fillRect(r() * S, r() * S, 4 + r() * 18, 2 + r() * 12);
+    }
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      roughness: 0.48,
+      metalness: 0.62,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Transparent diamond wire chain-link perimeter security fencing texture.
+   */
+  public getChainLinkMaterial(): THREE.MeshStandardMaterial {
+    const key = 'chainlink';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 128;
+    const [c, ctx] = makeCanvas(S);
+    ctx.clearRect(0, 0, S, S);
+    ctx.strokeStyle = 'rgba(130,140,152,0.92)';
+    ctx.lineWidth = 3;
+    const step = 16;
+    for (let i = -S; i < S * 2; i += step) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + S, S);
+      ctx.moveTo(i + S, 0);
+      ctx.lineTo(i, S);
+      ctx.stroke();
+    }
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true, 6, 2),
+      alphaTest: 0.45,
+      side: THREE.DoubleSide,
+      roughness: 0.45,
+      metalness: 0.8,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Ground painted bay stencils, cast-iron drainage grates, and dark weathered oil stains.
+   */
+  public getGroundDecalMaterial(kind: 'bay' | 'grate' | 'oil'): THREE.MeshStandardMaterial {
+    const key = `gdecal_${kind}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    ctx.clearRect(0, 0, S, S);
+    if (kind === 'bay') {
+      ctx.strokeStyle = 'rgba(218,176,72,0.62)';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(12, 12, S - 24, S - 24);
+      ctx.fillStyle = 'rgba(218,176,72,0.58)';
+      ctx.font = 'bold 58px sans-serif';
+      ctx.fillText('BAY 09', 28, 126);
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText('KEEP CLEAR', 48, 168);
+    } else if (kind === 'grate') {
+      ctx.fillStyle = '#1c2026';
+      ctx.fillRect(0, 0, S, S);
+      ctx.fillStyle = '#3c434d';
+      for (let i = 10; i < S - 10; i += 24) {
+        ctx.fillRect(i, 10, 12, S - 20);
+      }
+      ctx.strokeStyle = '#555e6a';
+      ctx.lineWidth = 12;
+      ctx.strokeRect(6, 6, S - 12, S - 12);
+    } else {
+      const g = ctx.createRadialGradient(128, 128, 12, 128, 128, 118);
+      g.addColorStop(0, 'rgba(12,14,18,0.72)');
+      g.addColorStop(0.55, 'rgba(16,18,22,0.38)');
+      g.addColorStop(1, 'rgba(16,18,22,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, S, S);
+    }
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      transparent: kind !== 'grate',
+      depthWrite: kind === 'grate',
+      roughness: kind === 'oil' ? 0.14 : kind === 'grate' ? 0.45 : 0.88,
+      metalness: kind === 'grate' ? 0.78 : kind === 'oil' ? 0.25 : 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * Tactical gunsmith rubber bench mat with faint schematic grid, millimeter ruler & oil patina.
+   */
+  public getWorkbenchMatMaterial(): THREE.MeshStandardMaterial {
+    const key = 'bench_mat';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    ctx.fillStyle = '#191d22';
+    ctx.fillRect(0, 0, S, S);
+
+    // Subtle millimeter grid
+    ctx.strokeStyle = 'rgba(148,163,184,0.12)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < S; i += 24) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, S);
+      ctx.moveTo(0, i);
+      ctx.lineTo(S, i);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(203,213,225,0.28)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(18, 18, S - 36, S - 36);
+    // Ruler ticks
+    for (let i = 32; i < S - 32; i += 16) {
+      ctx.fillStyle = 'rgba(203,213,225,0.38)';
+      ctx.fillRect(i, S - 34, 2, i % 64 === 0 ? 14 : 8);
+    }
+    ctx.fillStyle = 'rgba(203,213,225,0.25)';
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText('MERIDIAN ARMORY · SPEC BENCH 04 · 5.56x45 / 7.62x51', 36, 44);
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      roughness: 0.88,
+      metalness: 0.08,
+    });
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return mat;
+  }
+
+  /**
+   * High-detail tactical Garmin/G-Shock LCD wrist watch face texture.
+   */
+  public getWatchDialTexture(): THREE.CanvasTexture {
+    const [c, ctx] = makeCanvas(128);
+    ctx.fillStyle = '#0d1514';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = '#384642';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(6, 6, 116, 116);
+    ctx.fillStyle = '#89b4a0';
+    ctx.font = 'bold 34px monospace';
+    ctx.fillText('14:08', 14, 70);
+    ctx.font = 'bold 15px monospace';
+    ctx.fillStyle = '#5f8574';
+    ctx.fillText('000N · 18M', 16, 36);
+    ctx.fillText('HR 078', 32, 102);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.texturesToDispose.push(tex);
+    return tex;
+  }
+
+  /**
+   * Multi-petal incandescent radial muzzle flash burst texture.
+   */
+  public getMuzzleFlashTexture(): THREE.CanvasTexture {
+    const [c, ctx] = makeCanvas(128);
+    ctx.clearRect(0, 0, 128, 128);
+    const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 60);
+    g.addColorStop(0, 'rgba(255,255,240,1)');
+    g.addColorStop(0.22, 'rgba(255,212,115,0.92)');
+    g.addColorStop(0.55, 'rgba(255,112,24,0.45)');
+    g.addColorStop(1, 'rgba(255,80,10,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    // Star streaks
+    ctx.save();
+    ctx.translate(64, 64);
+    for (let i = 0; i < 6; i++) {
+      ctx.rotate(Math.PI / 3);
+      const sg = ctx.createLinearGradient(0, -60, 0, 60);
+      sg.addColorStop(0, 'rgba(255,160,40,0)');
+      sg.addColorStop(0.5, 'rgba(255,240,190,0.95)');
+      sg.addColorStop(1, 'rgba(255,160,40,0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(-5, -60, 10, 120);
+    }
+    ctx.restore();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.texturesToDispose.push(tex);
+    return tex;
+  }
+
+  /**
+   * Realistic cratered bullet-hole decal with dark center & spalled concrete halo.
+   */
+  public getBulletHoleTexture(): THREE.CanvasTexture {
+    const [c, ctx] = makeCanvas(64);
+    ctx.clearRect(0, 0, 64, 64);
+    const halo = ctx.createRadialGradient(32, 32, 4, 32, 32, 28);
+    halo.addColorStop(0, 'rgba(12,12,14,0.95)');
+    halo.addColorStop(0.32, 'rgba(26,28,32,0.8)');
+    halo.addColorStop(0.58, 'rgba(175,172,166,0.45)');
+    halo.addColorStop(1, 'rgba(140,138,132,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(32, 32, 28, 0, Math.PI * 2);
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.texturesToDispose.push(tex);
+    return tex;
+  }
+
+  /**
+   * Billowing organic smoke puff sprite texture.
+   */
+  public getSmokePuffTexture(): THREE.CanvasTexture {
+    const [c, ctx] = makeCanvas(64);
+    ctx.clearRect(0, 0, 64, 64);
+    const r = seededRand(992);
+    for (let i = 0; i < 6; i++) {
+      const cx = 24 + r() * 16;
+      const cy = 24 + r() * 16;
+      const rad = 16 + r() * 10;
+      const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad);
+      g.addColorStop(0, 'rgba(215,220,226,0.34)');
+      g.addColorStop(0.6, 'rgba(165,172,180,0.16)');
+      g.addColorStop(1, 'rgba(140,148,158,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.texturesToDispose.push(tex);
+    return tex;
   }
 
   public getSoftParticleTexture(): THREE.CanvasTexture {
@@ -1222,11 +1856,15 @@ export class TextureFactory {
     this.camoCache.clear();
     this.fabricCache.forEach((m) => m.dispose());
     this.fabricCache.clear();
+    this.extraMatCache.forEach((m) => m.dispose());
+    this.extraMatCache.clear();
     this.materialsToDispose.forEach((m) => m.dispose());
     this.materialsToDispose = [];
     this.contactShadowMat?.dispose();
     this.contactShadowMat = null;
     this.waterNormalTex = null;
+    this.skyUniforms = null;
+    this.waterUniforms = null;
     for (const t of this.texturesToDispose) {
       t.dispose();
     }

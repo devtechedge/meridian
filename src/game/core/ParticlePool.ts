@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TextureFactory } from '../rendering/TextureFactory';
 import { Vec3 } from '../types';
 
 interface TracerItem {
@@ -36,7 +37,8 @@ const _mid = new THREE.Vector3();
 const _normal = new THREE.Vector3();
 
 /**
- * Zero-GC pooled tracers, sparks, debris shards, brass casings, smoke plumes, and surface bullet decals.
+ * Zero-GC pooled photorealistic tracers, cylindrical brass casings, cratered bullet decals,
+ * soft billowing smoke puffs, and spalled concrete/wood/glass debris.
  */
 export class ParticlePool {
   private group = new THREE.Group();
@@ -49,7 +51,8 @@ export class ParticlePool {
 
   private tracerGeo: THREE.CylinderGeometry;
   private sparkGeo: THREE.BoxGeometry;
-  private smokeGeo: THREE.SphereGeometry;
+  private casingGeo: THREE.CylinderGeometry;
+  private smokeGeo: THREE.PlaneGeometry;
   private decalGeo: THREE.PlaneGeometry;
 
   private matTracerPlayer: THREE.MeshBasicMaterial;
@@ -62,55 +65,63 @@ export class ParticlePool {
   private matSmoke: THREE.MeshBasicMaterial;
   private matDecal: THREE.MeshBasicMaterial;
 
-  constructor(scene: THREE.Scene, maxParticles = 120) {
+  constructor(scene: THREE.Scene, maxParticles = 120, textures?: TextureFactory) {
     this.group.name = 'ParticlePool';
     scene.add(this.group);
 
-    this.tracerGeo = new THREE.CylinderGeometry(0.016, 0.016, 1, 4);
-    this.sparkGeo = new THREE.BoxGeometry(0.06, 0.06, 0.14);
-    this.smokeGeo = new THREE.SphereGeometry(0.55, 7, 6);
-    this.decalGeo = new THREE.PlaneGeometry(0.14, 0.14);
+    this.tracerGeo = new THREE.CylinderGeometry(0.011, 0.011, 1, 6);
+    this.sparkGeo = new THREE.BoxGeometry(0.032, 0.032, 0.14);
+    this.casingGeo = new THREE.CylinderGeometry(0.006, 0.007, 0.044, 8);
+    this.smokeGeo = new THREE.PlaneGeometry(1.4, 1.4);
+    this.decalGeo = new THREE.PlaneGeometry(0.18, 0.18);
 
     this.matTracerPlayer = new THREE.MeshBasicMaterial({
-      color: 0xffd27d,
+      color: 0xffe29c,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.matTracerEnemy = new THREE.MeshBasicMaterial({
-      color: 0xff6b5a,
+      color: 0xff7054,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.matSparkAmber = new THREE.MeshBasicMaterial({ color: 0xffb347 });
-    this.matBrass = new THREE.MeshStandardMaterial({ color: 0xd4a63a, roughness: 0.35, metalness: 0.85 });
+    this.matSparkAmber = new THREE.MeshBasicMaterial({
+      color: 0xffbe5e,
+      blending: THREE.AdditiveBlending,
+    });
+    this.matBrass = new THREE.MeshStandardMaterial({ color: 0xd4ad42, roughness: 0.24, metalness: 0.95 });
     this.matGlassShard = new THREE.MeshStandardMaterial({
-      color: 0xa5e4f5,
+      color: 0xbce6f5,
       transparent: true,
       opacity: 0.72,
-      roughness: 0.1,
+      roughness: 0.08,
       metalness: 0.25,
     });
-    this.matWoodChip = new THREE.MeshStandardMaterial({ color: 0x8f653b, roughness: 0.85 });
-    this.matConcreteChip = new THREE.MeshStandardMaterial({ color: 0x8a8f96, roughness: 0.9 });
+    this.matWoodChip = new THREE.MeshStandardMaterial({ color: 0x7c5a37, roughness: 0.9 });
+    this.matConcreteChip = new THREE.MeshStandardMaterial({ color: 0x86898d, roughness: 0.95 });
     this.matSmoke = new THREE.MeshBasicMaterial({
-      color: 0xb0bac4,
+      color: 0xc2c8d0,
+      map: textures ? textures.getSmokePuffTexture() : null,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.42,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
     this.matDecal = new THREE.MeshBasicMaterial({
-      color: 0x16181c,
+      color: 0xffffff,
+      map: textures ? textures.getBulletHoleTexture() : null,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.88,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
       depthWrite: false,
     });
 
-    // Pre-allocate tracers
     for (let i = 0; i < 32; i++) {
       const m = new THREE.Mesh(this.tracerGeo, this.matTracerPlayer);
       m.visible = false;
@@ -118,7 +129,6 @@ export class ParticlePool {
       this.tracers.push({ mesh: m, life: 0, maxLife: 0.1, active: false });
     }
 
-    // Pre-allocate debris/sparks/smoke
     for (let i = 0; i < maxParticles; i++) {
       const m = new THREE.Mesh(this.sparkGeo, this.matSparkAmber);
       m.visible = false;
@@ -138,8 +148,7 @@ export class ParticlePool {
       });
     }
 
-    // Pre-allocate surface bullet decals
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 48; i++) {
       const m = new THREE.Mesh(this.decalGeo, this.matDecal);
       m.visible = false;
       this.group.add(m);
@@ -147,7 +156,7 @@ export class ParticlePool {
     }
   }
 
-  public spawnTracer(from: Vec3, to: Vec3, isEnemy = false, life = 0.085): void {
+  public spawnTracer(from: Vec3, to: Vec3, isEnemy = false, life = 0.08): void {
     const t = this.tracers[this.tracerCursor];
     this.tracerCursor = (this.tracerCursor + 1) % this.tracers.length;
 
@@ -187,16 +196,16 @@ export class ParticlePool {
               ? this.matConcreteChip
               : this.matSparkAmber;
       p.mesh.position.set(pos.x, pos.y, pos.z);
-      const scale = kind === 'glass' ? 1.5 : kind === 'wood' ? 1.3 : 0.7;
-      p.mesh.scale.setScalar(scale * (0.65 + Math.random() * 0.7));
-      const speed = 2.4 + Math.random() * 5.2;
+      const scale = kind === 'glass' ? 1.45 : kind === 'wood' ? 1.25 : 0.72;
+      p.mesh.scale.setScalar(scale * (0.6 + Math.random() * 0.7));
+      const speed = 2.6 + Math.random() * 5.6;
       p.vx = (normal.x + (Math.random() - 0.5) * 1.4) * speed;
       p.vy = (normal.y + Math.random() * 1.1) * speed;
       p.vz = (normal.z + (Math.random() - 0.5) * 1.4) * speed;
-      p.rx = (Math.random() - 0.5) * 14;
-      p.ry = (Math.random() - 0.5) * 14;
-      p.gravity = kind === 'spark' ? -9 : -18;
-      p.maxLife = kind === 'spark' ? 0.22 : 0.65;
+      p.rx = (Math.random() - 0.5) * 16;
+      p.ry = (Math.random() - 0.5) * 16;
+      p.gravity = kind === 'spark' ? -9 : -19;
+      p.maxLife = kind === 'spark' ? 0.2 : 0.65;
       p.life = p.maxLife;
       p.isSmoke = false;
       p.active = true;
@@ -213,26 +222,31 @@ export class ParticlePool {
         d.mesh.position.y + _normal.y,
         d.mesh.position.z + _normal.z
       );
+      d.mesh.rotation.z = Math.random() * Math.PI * 2;
       d.mesh.visible = true;
-      d.life = 14;
+      d.life = 18;
       d.active = true;
+    }
+
+    if (kind === 'concrete' || kind === 'wood') {
+      this.spawnSmokeCloud(pos, 1);
     }
   }
 
   public spawnCasing(pos: Vec3, rightDir: Vec3): void {
     const p = this.debris[this.debrisCursor];
     this.debrisCursor = (this.debrisCursor + 1) % this.debris.length;
-    p.mesh.geometry = this.sparkGeo;
+    p.mesh.geometry = this.casingGeo;
     p.mesh.material = this.matBrass;
     p.mesh.position.set(pos.x, pos.y, pos.z);
-    p.mesh.scale.set(0.45, 0.45, 0.9);
+    p.mesh.scale.setScalar(1);
     p.vx = rightDir.x * (2.2 + Math.random() * 1.1) + (Math.random() - 0.5) * 0.6;
     p.vy = 1.6 + Math.random() * 1.0;
     p.vz = rightDir.z * (2.2 + Math.random() * 1.1) + (Math.random() - 0.5) * 0.6;
-    p.rx = 18;
-    p.ry = 14;
-    p.gravity = -14;
-    p.maxLife = 0.85;
+    p.rx = 22;
+    p.ry = 16;
+    p.gravity = -15;
+    p.maxLife = 1.2;
     p.life = p.maxLife;
     p.isSmoke = false;
     p.active = true;
@@ -240,8 +254,8 @@ export class ParticlePool {
   }
 
   public spawnExplosion(pos: Vec3, radius = 4.5): void {
-    this.spawnImpact(pos, { x: 0, y: 1, z: 0 }, 'spark', 18);
-    this.spawnSmokeCloud(pos, Math.min(8, Math.round(radius * 1.4)));
+    this.spawnImpact(pos, { x: 0, y: 1, z: 0 }, 'spark', 20);
+    this.spawnSmokeCloud(pos, Math.min(9, Math.round(radius * 1.6)));
   }
 
   public spawnSmokeCloud(pos: Vec3, count = 6): void {
@@ -251,18 +265,18 @@ export class ParticlePool {
       p.mesh.geometry = this.smokeGeo;
       p.mesh.material = this.matSmoke;
       p.mesh.position.set(
-        pos.x + (Math.random() - 0.5) * 2.2,
-        pos.y + 0.6 + Math.random() * 1.1,
-        pos.z + (Math.random() - 0.5) * 2.2
+        pos.x + (Math.random() - 0.5) * 1.4,
+        pos.y + 0.35 + Math.random() * 0.7,
+        pos.z + (Math.random() - 0.5) * 1.4
       );
-      p.mesh.scale.setScalar(0.9 + Math.random() * 0.9);
-      p.vx = (Math.random() - 0.5) * 0.8;
-      p.vy = 0.35 + Math.random() * 0.55;
-      p.vz = (Math.random() - 0.5) * 0.8;
+      p.mesh.scale.setScalar(count <= 2 ? 0.55 : 1.0 + Math.random() * 0.9);
+      p.vx = (Math.random() - 0.5) * 0.65;
+      p.vy = 0.4 + Math.random() * 0.6;
+      p.vz = (Math.random() - 0.5) * 0.65;
       p.rx = 0;
-      p.ry = 0;
+      p.ry = (Math.random() - 0.5) * 0.9;
       p.gravity = 0;
-      p.maxLife = 3.2 + Math.random() * 1.8;
+      p.maxLife = count <= 2 ? 1.1 : 3.6 + Math.random() * 1.8;
       p.life = p.maxLife;
       p.isSmoke = true;
       p.active = true;
@@ -270,7 +284,7 @@ export class ParticlePool {
     }
   }
 
-  public update(dt: number): void {
+  public update(dt: number, cameraPos?: THREE.Vector3): void {
     for (let i = 0; i < this.tracers.length; i++) {
       const t = this.tracers[i];
       if (!t.active) continue;
@@ -295,14 +309,15 @@ export class ParticlePool {
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
       if (p.isSmoke) {
-        const s = 1 + (1 - p.life / p.maxLife) * 2.2;
+        const s = 0.9 + (1 - p.life / p.maxLife) * 2.2;
         p.mesh.scale.setScalar(s);
+        if (cameraPos) p.mesh.lookAt(cameraPos);
       } else {
-        if (p.mesh.position.y < 0.03) {
-          p.mesh.position.y = 0.03;
-          p.vy = Math.abs(p.vy) * 0.32;
-          p.vx *= 0.6;
-          p.vz *= 0.6;
+        if (p.mesh.position.y < 0.025) {
+          p.mesh.position.y = 0.025;
+          p.vy = Math.abs(p.vy) * 0.34;
+          p.vx *= 0.62;
+          p.vz *= 0.62;
         }
         p.mesh.rotation.x += p.rx * dt;
         p.mesh.rotation.y += p.ry * dt;
@@ -338,6 +353,7 @@ export class ParticlePool {
   public dispose(): void {
     this.tracerGeo.dispose();
     this.sparkGeo.dispose();
+    this.casingGeo.dispose();
     this.smokeGeo.dispose();
     this.decalGeo.dispose();
     this.matTracerPlayer.dispose();
