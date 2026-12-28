@@ -1,0 +1,381 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { GameEngine } from '../game/core/GameEngine';
+import { MAP_LIST } from '../game/data/maps';
+import {
+  applyMatchToProfile,
+  createDefaultProfile,
+  loadProfile,
+  resetCareerProfile,
+  saveProfile,
+} from '../game/storage/Persistence';
+import {
+  AppScreen,
+  BotDifficulty,
+  GameHUDState,
+  GameMode,
+  LoadoutSlot,
+  MapId,
+  MatchSummaryData,
+  SavedProfile,
+  ScorestreakId,
+  UserSettings,
+} from '../game/types';
+import { BarracksModal } from './BarracksModal';
+import { GameHUD } from './GameHUD';
+import { GunsmithModal } from './GunsmithModal';
+import { KillcamBar } from './KillcamBar';
+import { MainMenu } from './MainMenu';
+import { MatchSummary } from './MatchSummary';
+import { PauseOverlay } from './PauseOverlay';
+import { Scoreboard } from './Scoreboard';
+import { SettingsModal } from './SettingsModal';
+
+export function MeridianApp() {
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+
+  const [profile, setProfile] = useState<SavedProfile>(createDefaultProfile);
+  const [screen, setScreen] = useState<AppScreen>('menu');
+  const [previousScreen, setPreviousScreen] = useState<AppScreen>('menu');
+  const [selectedMap, setSelectedMap] = useState<MapId>('drydock');
+  const [selectedMode, setSelectedMode] = useState<GameMode>('TDM');
+  const [selectedDifficulty, setSelectedDifficulty] = useState<BotDifficulty>('regular');
+  const [hud, setHud] = useState<GameHUDState | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [showScoreboard, setShowScoreboard] = useState(false);
+  const [summary, setSummary] = useState<MatchSummaryData | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const profileRef = useRef(profile);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  // Mount GameEngine once and hydrate saved profile from localStorage
+  useEffect(() => {
+    if (!canvasMountRef.current) return;
+    const active = loadProfile();
+    profileRef.current = active;
+    queueMicrotask(() => setProfile(active));
+
+    const engine = new GameEngine(
+      canvasMountRef.current,
+      {
+        mode: 'TDM',
+        mapId: 'drydock',
+        difficulty: 'regular',
+        loadout: active.loadouts[active.activeLoadoutIndex],
+      },
+      active.settings,
+      {
+        onHudUpdate: (nextHud) => setHud(nextHud),
+        onMatchEnd: (matchSummary, weaponKillsDelta) => {
+          const updated = applyMatchToProfile(profileRef.current, matchSummary, weaponKillsDelta);
+          profileRef.current = updated;
+          setProfile(updated);
+          engine.setCareerInfo(updated.callsign, updated.career.rank, updated.career.xp, updated.career.weaponKills);
+          setSummary(matchSummary);
+          setScreen('summary');
+          setPaused(false);
+        },
+        onPauseChange: (isPaused) => {
+          setPaused(isPaused);
+          if (isPaused) setScreen('paused');
+          else setScreen('playing');
+        },
+        onNotification: (msg) => showToast(msg),
+      }
+    );
+
+    engine.setCareerInfo(active.callsign, active.career.rank, active.career.xp, active.career.weaponKills);
+    engineRef.current = engine;
+
+    // Support ?autostart=1 for instant gameplay entry
+    if (typeof window !== 'undefined' && window.location.search.includes('autostart=1')) {
+      engine.startMatch({
+        mode: 'TDM',
+        mapId: 'drydock',
+        difficulty: 'regular',
+        loadout: active.loadouts[active.activeLoadoutIndex],
+      });
+      queueMicrotask(() => setScreen('playing'));
+    }
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [showToast]);
+
+  // Tab scoreboard listener + Enter/Space quick start on menu
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Tab' && screen === 'playing') {
+        e.preventDefault();
+        setShowScoreboard(true);
+      } else if (screen === 'menu' && (e.code === 'Enter' || e.code === 'Space')) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'BUTTON') return;
+        e.preventDefault();
+        engineRef.current?.startMatch({
+          mode: selectedMode,
+          mapId: selectedMap,
+          difficulty: selectedDifficulty,
+          loadout: profileRef.current.loadouts[profileRef.current.activeLoadoutIndex],
+        });
+        setSummary(null);
+        setScreen('playing');
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Tab') {
+        setShowScoreboard(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [screen, selectedMap, selectedMode, selectedDifficulty]);
+
+  const handleSelectMap = useCallback((id: MapId) => {
+    setSelectedMap(id);
+    engineRef.current?.playUiCue('confirm');
+    engineRef.current?.enterMenuShowcase(id, profileRef.current.loadouts[profileRef.current.activeLoadoutIndex]);
+  }, []);
+
+  const handleDeploy = useCallback(
+    (overrideMode?: GameMode, overrideMap?: MapId) => {
+      const mode = overrideMode ?? selectedMode;
+      const mapId = overrideMap ?? selectedMap;
+      if (typeof document !== 'undefined') {
+        (document.activeElement as HTMLElement | null)?.blur?.();
+      }
+      engineRef.current?.playUiCue('confirm');
+      setSummary(null);
+      setPaused(false);
+      setShowScoreboard(false);
+      setScreen('playing');
+      engineRef.current?.startMatch({
+        mode,
+        mapId,
+        difficulty: selectedDifficulty,
+        loadout: profileRef.current.loadouts[profileRef.current.activeLoadoutIndex],
+      });
+    },
+    [selectedMap, selectedMode, selectedDifficulty]
+  );
+
+  const handleReturnMenu = useCallback(() => {
+    setPaused(false);
+    setSummary(null);
+    setShowScoreboard(false);
+    setScreen('menu');
+    engineRef.current?.enterMenuShowcase(
+      selectedMap,
+      profileRef.current.loadouts[profileRef.current.activeLoadoutIndex]
+    );
+  }, [selectedMap]);
+
+  const handleUpdateLoadout = useCallback((idx: number, next: LoadoutSlot) => {
+    setProfile((prev) => {
+      const loadouts: [LoadoutSlot, LoadoutSlot, LoadoutSlot] = [...prev.loadouts] as [
+        LoadoutSlot,
+        LoadoutSlot,
+        LoadoutSlot,
+      ];
+      loadouts[idx] = next;
+      const updated = { ...prev, loadouts };
+      saveProfile(updated);
+      profileRef.current = updated;
+      if (screen === 'menu') {
+        engineRef.current?.enterMenuShowcase(selectedMap, loadouts[updated.activeLoadoutIndex]);
+      }
+      return updated;
+    });
+  }, [screen, selectedMap]);
+
+  const handleSelectSlot = useCallback((idx: number) => {
+    setProfile((prev) => {
+      const updated = { ...prev, activeLoadoutIndex: idx };
+      saveProfile(updated);
+      profileRef.current = updated;
+      return updated;
+    });
+  }, []);
+
+  const handleUpdateSettings = useCallback((next: UserSettings) => {
+    setProfile((prev) => {
+      const updated = { ...prev, settings: next };
+      saveProfile(updated);
+      profileRef.current = updated;
+      return updated;
+    });
+    engineRef.current?.updateSettings(next);
+  }, []);
+
+  const handleUpdateCallsign = useCallback((callsign: string) => {
+    setProfile((prev) => {
+      const updated = { ...prev, callsign };
+      saveProfile(updated);
+      profileRef.current = updated;
+      engineRef.current?.setCareerInfo(callsign, updated.career.rank, updated.career.xp, updated.career.weaponKills);
+      return updated;
+    });
+  }, []);
+
+  const handleResetCareer = useCallback(() => {
+    const fresh = resetCareerProfile();
+    setProfile(fresh);
+    profileRef.current = fresh;
+    engineRef.current?.setCareerInfo(fresh.callsign, fresh.career.rank, fresh.career.xp, fresh.career.weaponKills);
+    showToast('Career record cleared.');
+  }, [showToast]);
+
+  const openModal = (target: AppScreen) => {
+    engineRef.current?.playUiCue('confirm');
+    setPreviousScreen(screen === 'paused' ? 'paused' : 'menu');
+    setScreen(target);
+    if (target === 'gunsmith') {
+      document.body.dataset.state = 'gunsmith';
+    }
+  };
+
+  const closeModal = () => {
+    setScreen(previousScreen);
+    if (previousScreen === 'menu') document.body.dataset.state = 'title';
+    else if (previousScreen === 'paused') document.body.dataset.state = 'paused';
+  };
+
+  const handleNextMap = () => {
+    const idx = MAP_LIST.findIndex((m) => m.id === selectedMap);
+    const next = MAP_LIST[(idx + 1) % MAP_LIST.length].id;
+    setSelectedMap(next);
+    handleDeploy(selectedMode, next);
+  };
+
+  return (
+    <main className="relative w-screen h-screen overflow-hidden bg-[#090C11]">
+      {/* Isolated Full-Viewport WebGL Mount */}
+      <div ref={canvasMountRef} className="fixed inset-0 w-full h-full z-0" />
+
+      {/* Transient Announcer Toast */}
+      {toast && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none bg-[#090C11]/92 border border-amber-500/50 px-5 py-1.5 font-display text-sm font-bold tracking-widest text-amber-300 uppercase">
+          {toast}
+        </div>
+      )}
+
+      {/* Main Menu Overlay */}
+      {screen === 'menu' && (
+        <MainMenu
+          profile={profile}
+          selectedMap={selectedMap}
+          selectedMode={selectedMode}
+          selectedDifficulty={selectedDifficulty}
+          onSelectMap={handleSelectMap}
+          onSelectMode={(m) => {
+            setSelectedMode(m);
+            engineRef.current?.playUiCue('confirm');
+          }}
+          onSelectDifficulty={(d) => {
+            setSelectedDifficulty(d);
+            engineRef.current?.playUiCue('hover');
+          }}
+          onDeploy={() => handleDeploy()}
+          onOpenGunsmith={() => openModal('gunsmith')}
+          onOpenRange={() => handleDeploy('RANGE', selectedMap)}
+          onOpenBarracks={() => openModal('barracks')}
+          onOpenSettings={() => openModal('settings')}
+          onHoverCue={() => engineRef.current?.playUiCue('hover')}
+        />
+      )}
+
+      {/* Active Gameplay HUD */}
+      {(screen === 'playing' || screen === 'paused') && hud && !hud.killcam?.active && (
+        <GameHUD
+          hud={hud}
+          onTriggerStreak={(id: ScorestreakId) => engineRef.current?.triggerScorestreak(id)}
+          onToggleCamera={() => engineRef.current?.toggleCameraMode()}
+          onResumePointerLock={() => engineRef.current?.requestPointerLockSafe()}
+          onSkipKillcam={() => engineRef.current?.skipKillcam()}
+        />
+      )}
+
+      {/* Killcam Replay Banner */}
+      {screen === 'playing' && hud?.killcam?.active && (
+        <KillcamBar killcam={hud.killcam} onSkip={() => engineRef.current?.skipKillcam()} />
+      )}
+
+      {/* Scoreboard (Tab Hold) */}
+      {screen === 'playing' && hud && (
+        <Scoreboard
+          visible={showScoreboard}
+          mode={hud.mode}
+          scoreHelio={hud.scoreHelio}
+          scoreBrine={hud.scoreBrine}
+          entries={hud.scoreboard}
+        />
+      )}
+
+      {/* Pause Overlay */}
+      <PauseOverlay
+        visible={screen === 'paused' && paused}
+        onResume={() => engineRef.current?.resumeFromOverlay()}
+        onRestart={() => handleDeploy()}
+        onOpenSettings={() => openModal('settings')}
+        onReturnMenu={handleReturnMenu}
+      />
+
+      {/* Gunsmith Modal */}
+      <GunsmithModal
+        visible={screen === 'gunsmith'}
+        loadouts={profile.loadouts}
+        activeIndex={profile.activeLoadoutIndex}
+        weaponKills={profile.career.weaponKills}
+        onSelectSlot={handleSelectSlot}
+        onUpdateLoadout={handleUpdateLoadout}
+        onOpenRange={() => handleDeploy('RANGE', selectedMap)}
+        onClose={closeModal}
+      />
+
+      {/* Barracks Modal */}
+      <BarracksModal
+        visible={screen === 'barracks'}
+        profile={profile}
+        onUpdateCallsign={handleUpdateCallsign}
+        onResetCareer={handleResetCareer}
+        onClose={closeModal}
+      />
+
+      {/* Settings Modal */}
+      <SettingsModal
+        visible={screen === 'settings'}
+        settings={profile.settings}
+        onChange={handleUpdateSettings}
+        onClose={closeModal}
+      />
+
+      {/* Match Summary */}
+      {screen === 'summary' && summary && (
+        <MatchSummary
+          summary={summary}
+          onRematch={() => handleDeploy()}
+          onNextMap={handleNextMap}
+          onReturnMenu={handleReturnMenu}
+        />
+      )}
+    </main>
+  );
+}

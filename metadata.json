@@ -1,0 +1,6 @@
+{
+  "name": "MERIDIAN // STATIC LINE",
+  "description": "A procedural 3D tactical first-person shooter with multi-angle Ocular Rig cameras, interactive Gunsmith, Scorestreaks, Fracture Protocol wave survival, and smart bot combat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

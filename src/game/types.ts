@@ -1,0 +1,610 @@
+export type FactionId = 'helio' | 'brine';
+
+export type GameMode = 'TDM' | 'DOM' | 'HP' | 'SURVIVAL' | 'RANGE';
+
+export type MapId = 'drydock' | 'relay' | 'iron_crossing';
+
+export type BotDifficulty = 'recruit' | 'regular' | 'veteran' | 'apex';
+
+export type BotArchetype = 'rusher' | 'anchor' | 'marksman' | 'breacher';
+
+export type InfectedType = 'runner' | 'brute' | 'crawler';
+
+export type CameraMode = 'FPP' | 'TPP' | 'BODYCAM' | 'DRONE' | 'KILLCAM' | 'ORBIT';
+
+export type AppScreen =
+  | 'menu'
+  | 'playing'
+  | 'paused'
+  | 'summary'
+  | 'gunsmith'
+  | 'settings'
+  | 'barracks';
+
+export type WeaponClass = 'AR' | 'BR' | 'SMG' | 'SG' | 'LMG' | 'SR' | 'PISTOL';
+
+export type WeaponId =
+  | 'ar41_vexor'
+  | 'br19_halcyon'
+  | 'smg7_whisper'
+  | 'smg9_scorch'
+  | 'sg12_breaker'
+  | 'lmg6_bastion'
+  | 'sr_monolith8'
+  | 'pistol_kestrel45';
+
+export type OpticId = 'iron' | 'red_dot' | 'holo' | 'acog' | 'sniper_var';
+export type MuzzleId = 'standard' | 'suppressor' | 'compensator' | 'muzzle_brake';
+export type BarrelId = 'cqb' | 'standard' | 'extended';
+export type UnderbarrelId = 'none' | 'angled' | 'vertical' | 'laser';
+export type MagazineId = 'standard' | 'extended' | 'fast_pull' | 'hv_armor';
+
+export type CamoId =
+  | 'matte_carbon'
+  | 'arctic_grid'
+  | 'hazard_amber'
+  | 'oxidized_rust'
+  | 'digital_static'
+  | 'gold_meridian';
+
+export type PerkId = 'signal_veil' | 'rapid_rig' | 'reactive_weave' | 'perimeter_pulse';
+
+export type TacticalId = 'flashbang' | 'smoke';
+
+export type ScorestreakId = 'recon_drone' | 'auto_turret' | 'orbital_strike';
+
+export type MaterialSurface =
+  | 'concrete'
+  | 'metal'
+  | 'container_amber'
+  | 'container_teal'
+  | 'container_slate'
+  | 'asphalt'
+  | 'caution'
+  | 'tile'
+  | 'wood'
+  | 'glass'
+  | 'conduit'
+  | 'brick';
+
+export type DestructibleKind = 'glass' | 'crate' | 'barrier' | 'conduit';
+
+export type HitZone = 'head' | 'upper_torso' | 'lower_torso' | 'limb';
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface AttachmentSelection {
+  optic: OpticId;
+  muzzle: MuzzleId;
+  barrel: BarrelId;
+  underbarrel: UnderbarrelId;
+  magazine: MagazineId;
+}
+
+export interface LoadoutSlot {
+  id: string;
+  name: string;
+  primaryWeapon: WeaponId;
+  secondaryWeapon: WeaponId;
+  attachments: AttachmentSelection;
+  camo: CamoId;
+  perks: [PerkId, PerkId, PerkId];
+  tactical: TacticalId;
+}
+
+export interface WeaponStats {
+  damage: number;
+  fireRateRpm: number;
+  range: number;
+  recoilControl: number; // 0..100 higher is better
+  adsTimeMs: number;
+  mobility: number; // 0..100
+  magSize: number;
+  reloadTimeSec: number;
+  hipSpread: number;
+  adsSpread: number;
+  bulletVelocity: number;
+  pellets: number;
+  burstCount: number;
+  burstDelayMs: number;
+  suppressed: boolean;
+  hasLaser: boolean;
+  opticZoomFov: number;
+  penetrationPower: number; // 0..1
+  wallbangMultiplier: number;
+  armorMultiplier: number;
+}
+
+export interface WeaponDefinition {
+  id: WeaponId;
+  code: string;
+  name: string;
+  weaponClass: WeaponClass;
+  role: string;
+  baseStats: WeaponStats;
+  recoilPitch: number;
+  recoilYaw: number;
+  damageDropStart: number;
+  damageDropEnd: number;
+  minDamageRatio: number;
+  headshotMultiplier: number;
+  upperTorsoMultiplier: number;
+  lowerTorsoMultiplier: number;
+  limbMultiplier: number;
+  isPrimary: boolean;
+  isBoltAction?: boolean;
+  isPumpAction?: boolean;
+  isSemiAuto?: boolean;
+  allowedOptics: OpticId[];
+  priceCredits: number;
+  silhouetteLength: number;
+  receiverColor: string;
+  accentColor: string;
+}
+
+export interface AttachmentDef<T extends string = string> {
+  id: T;
+  name: string;
+  slot: keyof AttachmentSelection;
+  summary: string;
+  damageMult?: number;
+  fireRateMult?: number;
+  rangeMult?: number;
+  recoilDelta?: number;
+  adsTimeDeltaMs?: number;
+  mobilityDelta?: number;
+  magSizeMult?: number;
+  magSizeFlat?: number;
+  reloadMult?: number;
+  hipSpreadMult?: number;
+  suppressed?: boolean;
+  hasLaser?: boolean;
+  opticZoomFov?: number;
+  armorMultDelta?: number;
+  penetrationDelta?: number;
+}
+
+export interface CamoDefinition {
+  id: CamoId;
+  name: string;
+  unlockKills: number;
+  primaryHex: string;
+  secondaryHex: string;
+  accentHex: string;
+  roughness: number;
+  metalness: number;
+  pattern: 'carbon' | 'grid' | 'hazard' | 'rust' | 'static' | 'gold';
+}
+
+export interface PerkDefinition {
+  id: PerkId;
+  name: string;
+  alias: string;
+  description: string;
+  accentHex: string;
+}
+
+export interface ScorestreakDefinition {
+  id: ScorestreakId;
+  name: string;
+  cost: number;
+  hotkey: '5' | '6' | '7';
+  durationSec: number;
+  description: string;
+}
+
+export interface BoxGeometryDef {
+  id: string;
+  x: number;
+  y: number; // bottom Y
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  material: MaterialSurface;
+  penetrable?: boolean;
+  isRamp?: boolean;
+  rampDir?: 'px' | 'nx' | 'pz' | 'nz';
+  mantleable?: boolean;
+  castShadow?: boolean;
+}
+
+export interface DestructibleDef {
+  id: string;
+  kind: DestructibleKind;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  hp: number;
+}
+
+export interface NavNode {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  neighbors: string[];
+  isCover?: boolean;
+  isHighGround?: boolean;
+  tag?: 'lane_left' | 'lane_mid' | 'lane_right' | 'spawn_a' | 'spawn_b' | 'objective';
+}
+
+export interface WallBuyDef {
+  id: string;
+  weaponId: WeaponId;
+  cost: number;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  label: string;
+}
+
+export interface PerkTerminalDef {
+  id: string;
+  perkId: PerkId;
+  cost: number;
+  x: number;
+  y: number;
+  z: number;
+  label: string;
+}
+
+export interface LightAccentDef {
+  x: number;
+  y: number;
+  z: number;
+  color: string;
+  intensity: number;
+  distance: number;
+  emergency?: boolean;
+}
+
+export interface MapDefinition {
+  id: MapId;
+  name: string;
+  location: string;
+  description: string;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  floorMaterial: MaterialSurface;
+  skyTopHex: string;
+  skyHorizonHex: string;
+  fogHex: string;
+  fogDensity: number;
+  surgeFogHex: string;
+  surgeFogDensity: number;
+  sunHex: string;
+  sunIntensity: number;
+  sunPos: Vec3;
+  hemiSkyHex: string;
+  hemiGroundHex: string;
+  hemiIntensity: number;
+  hasWaterPit?: boolean;
+  waterPitBounds?: { x: number; z: number; w: number; d: number; y: number };
+  solids: BoxGeometryDef[];
+  destructibles: DestructibleDef[];
+  navNodes: NavNode[];
+  spawnsHelio: Vec3[];
+  spawnsBrine: Vec3[];
+  domFlags: Array<{ id: 'A' | 'B' | 'C'; x: number; y: number; z: number; radius: number }>;
+  hardpoints: Array<{ id: string; label: string; x: number; y: number; z: number; radius: number }>;
+  wallBuys: WallBuyDef[];
+  mysteryCratePos: Vec3;
+  perkTerminals: PerkTerminalDef[];
+  accentLights: LightAccentDef[];
+  showcaseCamPos: Vec3;
+  showcaseTarget: Vec3;
+  showcaseOperatorPos: Vec3;
+  showcaseOperatorYaw: number;
+  indoorZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; maxY: number }>;
+}
+
+export interface AABB {
+  id: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  material: MaterialSurface;
+  penetrable: boolean;
+  isRamp?: boolean;
+  rampDir?: 'px' | 'nx' | 'pz' | 'nz';
+  mantleable?: boolean;
+  destructibleId?: string;
+  active: boolean;
+}
+
+export type Stance = 'stand' | 'crouch' | 'prone' | 'slide';
+
+export interface EntityScoreEntry {
+  id: string;
+  name: string;
+  faction: FactionId;
+  isPlayer: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  captures: number;
+  headshots: number;
+  alive: boolean;
+  streak: number;
+  archetype?: BotArchetype;
+}
+
+export interface KillfeedItem {
+  id: number;
+  killerName: string;
+  killerFaction: FactionId;
+  victimName: string;
+  victimFaction: FactionId;
+  weaponCode: string;
+  isHeadshot: boolean;
+  isWallbang: boolean;
+  isMelee: boolean;
+  isStreak: boolean;
+  timestamp: number;
+}
+
+export interface ScorePopupItem {
+  id: number;
+  label: string;
+  points: number;
+  accent: 'amber' | 'cyan' | 'red' | 'white';
+  timestamp: number;
+}
+
+export interface HitmarkerEvent {
+  type: 'hit' | 'kill' | 'headshot' | 'armor';
+  timestamp: number;
+}
+
+export interface DamageIndicatorItem {
+  id: number;
+  angleRad: number; // relative to player forward (0 = ahead, PI = behind)
+  intensity: number;
+  timestamp: number;
+}
+
+export interface MinimapBlip {
+  x: number;
+  z: number;
+  yaw: number;
+  kind: 'ally' | 'enemy' | 'flag' | 'hardpoint' | 'turret' | 'crate' | 'infected' | 'ping';
+  label?: string;
+  owner?: FactionId | 'neutral' | 'contested';
+}
+
+export interface ObjectiveStateHUD {
+  id: string;
+  label: string;
+  owner: FactionId | 'neutral' | 'contested';
+  progress: number; // -1..1 for DOM, 0..1 for HP
+  x: number;
+  y: number;
+  z: number;
+  active?: boolean;
+  next?: boolean;
+  timeRemaining?: number;
+}
+
+export interface WorldMarkerHUD {
+  id: string;
+  label: string;
+  sx: number; // 0..1 normalized screen
+  sy: number;
+  distance: number;
+  color: 'amber' | 'cyan' | 'red' | 'white';
+  sublabel?: string;
+}
+
+export interface KillcamShotEvent {
+  t: number;
+  ox: number;
+  oy: number;
+  oz: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  shooterId: string;
+  hitZone?: HitZone;
+  killed?: boolean;
+}
+
+export interface KillcamEntitySnap {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  stance: Stance;
+  alive: boolean;
+  faction: FactionId;
+  weaponId: WeaponId;
+  camMode: CameraMode;
+  lean: number;
+  firing: boolean;
+  hpRatio: number;
+  isInfected?: boolean;
+}
+
+export interface KillcamFrame {
+  t: number;
+  entities: KillcamEntitySnap[];
+  shots: KillcamShotEvent[];
+}
+
+export interface KillcamHUDState {
+  active: boolean;
+  isFinal: boolean;
+  killerName: string;
+  killerFaction: FactionId;
+  weaponName: string;
+  isHeadshot: boolean;
+  timeRemaining: number;
+  duration: number;
+  playbackRate: number;
+  canSkip: boolean;
+}
+
+export interface RangeStatsHUD {
+  lastDamage: number;
+  lastZone: HitZone | null;
+  lastDistance: number;
+  dps: number;
+  hits: number;
+  headshots: number;
+}
+
+export interface GameHUDState {
+  mode: GameMode;
+  mapId: MapId;
+  difficulty: BotDifficulty;
+  phase: 'warmup' | 'live' | 'killcam' | 'final_killcam' | 'ended';
+  pointerLocked: boolean;
+  usingDragFallback: boolean;
+  hp: number;
+  maxHp: number;
+  armor: number;
+  stance: Stance;
+  sprinting: boolean;
+  tacSprintEnergy: number; // 0..1
+  adsProgress: number; // 0..1
+  leanAmount: number; // -1..1
+  cameraMode: CameraMode;
+  shoulderSide: 1 | -1;
+  weaponId: WeaponId;
+  weaponName: string;
+  weaponCode: string;
+  weaponSlot: 'primary' | 'secondary';
+  ammo: number;
+  magSize: number;
+  reserveAmmo: number;
+  reloading: boolean;
+  reloadProgress: number;
+  grenades: number;
+  grenadeCooking: number; // 0..1
+  tacticalCount: number;
+  tacticalType: TacticalId;
+  flashedAlpha: number;
+  spreadDeg: number;
+  scoreHelio: number;
+  scoreBrine: number;
+  targetScore: number;
+  timeRemainingSec: number;
+  matchElapsedSec: number;
+  playerYawRad: number;
+  playerPos: Vec3;
+  streakPoints: number;
+  streakKills: number;
+  streaksReady: Record<ScorestreakId, boolean>;
+  streaksActive: {
+    reconDroneSec: number;
+    turretActive: boolean;
+    orbitalTargeting: boolean;
+    orbitalStrikesLeft: number;
+  };
+  staticSurgeActive: boolean;
+  staticSurgeRemaining: number;
+  staticSurgeTriggered: boolean;
+  highAlertDir: number | null; // radians relative to forward
+  credits: number;
+  wave: number;
+  infectedRemaining: number;
+  waveIntermissionSec: number;
+  interactPrompt: { label: string; cost?: number; affordable: boolean } | null;
+  objectives: ObjectiveStateHUD[];
+  worldMarkers: WorldMarkerHUD[];
+  minimapBlips: MinimapBlip[];
+  minimapSweepAngle: number;
+  minimapStaticNoise: number;
+  scoreboard: EntityScoreEntry[];
+  killfeed: KillfeedItem[];
+  popups: ScorePopupItem[];
+  lastHitmarker: HitmarkerEvent | null;
+  damageIndicators: DamageIndicatorItem[];
+  grenadeWarning: { sx: number; sy: number; distance: number } | null;
+  killcam: KillcamHUDState | null;
+  rangeStats: RangeStatsHUD | null;
+  isSniperScoped: boolean;
+  holdingBreath: boolean;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  fps: number;
+  snapshotTime: number;
+}
+
+export interface MatchSummaryData {
+  victory: boolean;
+  mode: GameMode;
+  mapId: MapId;
+  scoreHelio: number;
+  scoreBrine: number;
+  playerKills: number;
+  playerDeaths: number;
+  playerHeadshots: number;
+  playerScore: number;
+  playerLongestStreak: number;
+  waveReached: number;
+  mvpName: string;
+  mvpFaction: FactionId;
+  mvpKills: number;
+  mvpScore: number;
+  xpEarned: number;
+  previousRank: number;
+  newRank: number;
+  previousXp: number;
+  newXp: number;
+  newCamosUnlocked: string[];
+  scoreboard: EntityScoreEntry[];
+}
+
+export interface UserSettings {
+  mouseSensitivity: number; // 0.2..3.0
+  adsSensitivityMult: number; // 0.3..1.2
+  baseFov: number; // 70..110
+  invertY: boolean;
+  toggleAds: boolean;
+  defaultCameraMode: 'FPP' | 'TPP' | 'BODYCAM';
+  graphicsQuality: 'low' | 'balanced' | 'ultra';
+  masterVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  voiceCallouts: boolean;
+}
+
+export interface CareerStats {
+  xp: number;
+  rank: number;
+  totalKills: number;
+  totalDeaths: number;
+  totalHeadshots: number;
+  matchesPlayed: number;
+  wins: number;
+  longestKillstreak: number;
+  highestWave: number;
+  weaponKills: Partial<Record<WeaponId, number>>;
+}
+
+export interface SavedProfile {
+  callsign: string;
+  loadouts: [LoadoutSlot, LoadoutSlot, LoadoutSlot];
+  activeLoadoutIndex: number;
+  career: CareerStats;
+  settings: UserSettings;
+}
+
+export interface MatchConfig {
+  mode: GameMode;
+  mapId: MapId;
+  difficulty: BotDifficulty;
+  loadout: LoadoutSlot;
+}
