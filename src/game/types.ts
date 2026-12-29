@@ -543,7 +543,12 @@ export interface GameHUDState {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   fps: number;
   frameTimeMs: number;
+  simTimeMs: number;
   drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  activeActors: number;
   activeParticles: number;
   snapshotTime: number;
 }
@@ -601,6 +606,7 @@ export interface CareerStats {
 }
 
 export interface SavedProfile {
+  schemaVersion?: number;
   callsign: string;
   loadouts: [LoadoutSlot, LoadoutSlot, LoadoutSlot];
   activeLoadoutIndex: number;

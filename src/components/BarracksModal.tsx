@@ -127,13 +127,16 @@ export function BarracksModal({
             </div>
           </div>
 
-          <div className="flex justify-end border-t border-white/10 pt-4">
+          <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-4">
+            <span className="text-[11px] font-mono-num text-slate-500">
+              Resets XP, rank, and weapon stats only. Loadouts, callsign, and settings are kept.
+            </span>
             <button
               type="button"
               onClick={onResetCareer}
-              className="px-4 py-1.5 text-xs font-mono-num text-red-400 border border-red-500/35 hover:bg-red-950/60 uppercase cursor-pointer"
+              className="px-4 py-1.5 text-xs font-mono-num text-red-400 border border-red-500/35 hover:bg-red-950/60 uppercase cursor-pointer shrink-0"
             >
-              Reset Career Record
+              Reset Career Stats
             </button>
           </div>
         </div>

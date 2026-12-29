@@ -60,6 +60,17 @@ export function MeridianApp() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const isModal = screen === 'gunsmith' || screen === 'barracks' || screen === 'settings';
+    engineRef.current?.setModalOpen(isModal);
+  }, [screen]);
+
   // Mount GameEngine once and hydrate saved profile from localStorage
   useEffect(() => {
     if (!canvasMountRef.current) return;
@@ -116,9 +127,16 @@ export function MeridianApp() {
     };
   }, [showToast]);
 
-  // Tab scoreboard listener + Enter/Space quick start on menu
+  // Tab scoreboard listener + Escape modal dismissal + Enter/Space quick start on menu
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' && (screen === 'gunsmith' || screen === 'barracks' || screen === 'settings')) {
+        e.preventDefault();
+        setScreen(previousScreen);
+        if (previousScreen === 'menu') document.body.dataset.state = 'title';
+        else if (previousScreen === 'paused') document.body.dataset.state = 'paused';
+        return;
+      }
       if (e.code === 'Tab' && screen === 'playing') {
         e.preventDefault();
         setShowScoreboard(true);
@@ -147,7 +165,7 @@ export function MeridianApp() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [screen, selectedMap, selectedMode, selectedDifficulty]);
+  }, [screen, previousScreen, selectedMap, selectedMode, selectedDifficulty]);
 
   const handleSelectMap = useCallback((id: MapId) => {
     setSelectedMap(id);
@@ -236,11 +254,11 @@ export function MeridianApp() {
   }, []);
 
   const handleResetCareer = useCallback(() => {
-    const fresh = resetCareerProfile();
+    const fresh = resetCareerProfile(profileRef.current);
     setProfile(fresh);
     profileRef.current = fresh;
     engineRef.current?.setCareerInfo(fresh.callsign, fresh.career.rank, fresh.career.xp, fresh.career.weaponKills);
-    showToast('Career record cleared.');
+    showToast('Career stats cleared. Loadouts and settings preserved.');
   }, [showToast]);
 
   const openModal = (target: AppScreen) => {

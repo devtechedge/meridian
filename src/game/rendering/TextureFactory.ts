@@ -2175,6 +2175,17 @@ export class TextureFactory {
     return group;
   }
 
+  public isSharedMaterial(mat: THREE.Material): boolean {
+    if (mat.userData?.shared) return true;
+    if (mat === this.contactShadowMat) return true;
+    for (const m of this.materialCache.values()) if (m === mat) return true;
+    for (const m of this.camoCache.values()) if (m === mat) return true;
+    for (const m of this.fabricCache.values()) if (m === mat) return true;
+    for (const m of this.extraMatCache.values()) if (m === mat) return true;
+    for (const m of this.materialsToDispose) if (m === mat) return true;
+    return false;
+  }
+
   public dispose(): void {
     this.materialCache.forEach((m) => m.dispose());
     this.materialCache.clear();

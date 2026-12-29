@@ -9,6 +9,7 @@ import {
 } from '../ai/BotController';
 import { SoundEngine } from '../audio/SoundEngine';
 import { FIRING_RANGE_MAP, MAPS } from '../data/maps';
+import { disposeObjectTree } from '../rendering/Disposal';
 import {
   CAMOS,
   PERKS,
@@ -317,9 +318,14 @@ export class GameEngine {
   private concussionAlpha = 0;
   private barrelObstructed: { sx: number; sy: number } | null = null;
   private lastFrameMs = 16.6;
+  private lastSimMs = 0;
   private lastDrawCalls = 0;
+  private lastTriangles = 0;
   private lastIndoorState = false;
   private lastCasingGround: 'concrete' | 'metal' | 'wood' | 'asphalt' | 'tile' | 'glass' = 'concrete';
+  private smokeZones: Array<{ x: number; y: number; z: number; radius: number; remaining: number }> = [];
+  private modalOpen = false;
+  private contextLost = false;
 
   // State
   private appMode: 'menu' | 'match' = 'menu';
@@ -456,6 +462,8 @@ export class GameEngine {
   private onContextMenuBound: (e: MouseEvent) => void;
   private onPointerLockChangeBound: () => void;
   private onWindowBlurBound: () => void;
+  private onContextLostBound: (e: Event) => void;
+  private onContextRestoredBound: () => void;
 
   constructor(
     container: HTMLElement,
@@ -559,6 +567,21 @@ export class GameEngine {
     this.onContextMenuBound = (e) => e.preventDefault();
     this.onPointerLockChangeBound = this.handlePointerLockChange.bind(this);
     this.onWindowBlurBound = this.handleWindowBlur.bind(this);
+    this.onContextLostBound = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+      this.callbacks.onNotification?.('Graphics context lost — waiting to restore...');
+    };
+    this.onContextRestoredBound = () => {
+      this.contextLost = false;
+      this.envKey = '';
+      this.refreshEnvironment(this.currentMapDef, this.staticSurgeActive);
+      this.lastRafTime = performance.now();
+      this.callbacks.onNotification?.('Graphics context restored.');
+      this.scheduleNextFrame();
+    };
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
@@ -573,8 +596,9 @@ export class GameEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    // Handle WebGL context loss gracefully
-    this.renderer.domElement.addEventListener('webglcontextlost', (e) => e.preventDefault());
+    // Handle WebGL context loss & restoration gracefully
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLostBound);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestoredBound);
 
     // Load initial menu showcase
     this.enterMenuShowcase(initialConfig.mapId, initialConfig.loadout);
@@ -599,6 +623,10 @@ export class GameEngine {
     this.careerRank = rank;
     this.careerXp = xp;
     this.weaponKillsLookup = { ...weaponKills };
+  }
+
+  public setModalOpen(open: boolean): void {
+    this.modalOpen = open;
   }
 
   public updateSettings(settings: UserSettings): void {
@@ -951,6 +979,10 @@ export class GameEngine {
   }
 
   private clearDynamicState(): void {
+    const isShared = (m: THREE.Material) => this.textures.isSharedMaterial(m);
+    disposeObjectTree(this.actorsGroup, isShared);
+    disposeObjectTree(this.dynamicGroup, isShared);
+    disposeObjectTree(this.mapGroup, isShared);
     this.actorsGroup.clear();
     this.dynamicGroup.clear();
     this.mapGroup.clear();
@@ -977,6 +1009,7 @@ export class GameEngine {
     this.rainPositions = null;
     this.exhaustFans = [];
     this.serverLedMeshes = [];
+    this.smokeZones = [];
     this.concussionAlpha = 0;
     this.barrelObstructed = null;
     this.lastEnvSurge = false;
@@ -1001,12 +1034,14 @@ export class GameEngine {
     );
     this.envRT = pmrem.fromScene(envScene, 0.04);
     this.scene.environment = this.envRT.texture;
+    disposeObjectTree(envScene, (m) => this.textures.isSharedMaterial(m), true);
     pmrem.dispose();
   }
 
   private removeViewmodel(): void {
     if (this.viewmodel) {
       this.camera.remove(this.viewmodel.root);
+      disposeObjectTree(this.viewmodel.root, (m) => this.textures.isSharedMaterial(m));
       this.viewmodel = null;
     }
   }
@@ -2270,7 +2305,7 @@ export class GameEngine {
   }
 
   private loop(now: number): void {
-    if (this.isDisposed) return;
+    if (this.isDisposed || this.contextLost) return;
     const rawDt = Math.max(0, (now - this.lastRafTime) / 1000);
     this.lastRafTime = now;
     const dt = Math.min(rawDt, 0.05);
@@ -2283,6 +2318,7 @@ export class GameEngine {
       );
     }
 
+    const simStart = performance.now();
     if (this.appMode === 'menu') {
       this.updateMenuShowcase(dt);
     } else if (!this.paused) {
@@ -2301,9 +2337,12 @@ export class GameEngine {
       this.particles.update(dt, this.camera.position);
       this.updateVisuals(dt);
     }
+    const simElapsed = performance.now() - simStart;
+    this.lastSimMs = this.lastSimMs * 0.8 + simElapsed * 0.2;
 
     this.renderer.render(this.scene, this.camera);
     this.lastDrawCalls = this.renderer.info.render.calls;
+    this.lastTriangles = this.renderer.info.render.triangles;
     this.lastFrameMs = this.lastFrameMs * 0.85 + Math.min(100, rawDt * 1000) * 0.15;
     if (this.concussionAlpha > 0) {
       this.concussionAlpha = Math.max(0, this.concussionAlpha - dt * 0.55);
@@ -2353,6 +2392,10 @@ export class GameEngine {
     }
 
     this.matchElapsed += dt;
+    for (let i = this.smokeZones.length - 1; i >= 0; i--) {
+      this.smokeZones[i].remaining -= dt;
+      if (this.smokeZones[i].remaining <= 0) this.smokeZones.splice(i, 1);
+    }
     if (this.matchConfig.mode !== 'RANGE' && this.matchConfig.mode !== 'SURVIVAL') {
       this.timeRemaining = Math.max(0, this.timeRemaining - dt);
     }
@@ -3626,7 +3669,7 @@ export class GameEngine {
       }
     }
 
-    // Acquire closest visible enemy
+    // Acquire closest visible enemy (respects both solid LOS and active smoke clouds)
     let target: CombatActor | null = null;
     let bestDist = this.staticSurgeActive ? 28 : 42;
     for (const other of this.actors) {
@@ -3635,7 +3678,7 @@ export class GameEngine {
       if (d < bestDist) {
         const eyeA = { x: bot.pos.x, y: bot.pos.y + 1.5, z: bot.pos.z };
         const eyeB = { x: other.pos.x, y: other.pos.y + 1.25, z: other.pos.z };
-        if (hasLineOfSight(eyeA, eyeB, this.colliders)) {
+        if (hasLineOfSight(eyeA, eyeB, this.colliders) && !this.isSmokeOccluded(eyeA, eyeB)) {
           bestDist = d;
           target = other;
         }
@@ -3651,21 +3694,38 @@ export class GameEngine {
 
       const dx = target.pos.x - bot.pos.x;
       const dz = target.pos.z - bot.pos.z;
+      const distToTarget = Math.hypot(dx, dz) || 0.001;
       const desiredYaw = Math.atan2(-dx, -dz);
       let yawDiff = desiredYaw - bot.yaw;
       while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
       while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
       bot.yaw += yawDiff * Math.min(1, diff.aimSpeed * dt);
 
-      bot.stance = bot.reloading || bot.hp < bot.maxHp * 0.35 ? 'crouch' : 'stand';
+      // Archetype-specific stance & engagement spacing
+      const lowHpCrouch =
+        bot.archetype === 'anchor' ? bot.hp < bot.maxHp * 0.55 : bot.hp < bot.maxHp * 0.35;
+      bot.stance = bot.reloading || lowHpCrouch ? 'crouch' : 'stand';
       bot.strafeTimer -= dt;
       if (bot.strafeTimer <= 0) {
         bot.strafeDir = -bot.strafeDir;
-        bot.strafeTimer = 0.9 + Math.random() * 1.4;
+        bot.strafeTimer = (bot.archetype === 'anchor' ? 1.5 : 0.9) + Math.random() * 1.4;
       }
-      const rx = Math.cos(bot.yaw) * bot.strafeDir * diff.strafeSpeed;
-      const rz = -Math.sin(bot.yaw) * bot.strafeDir * diff.strafeSpeed;
-      const res = resolvePlayerPhysics(bot.pos, bot.vy, rx * dt, rz * dt, 0.38, getStanceHeight(bot.stance), dt, this.colliders, this.currentMapDef.bounds);
+      const strafeScale = bot.archetype === 'anchor' ? 0.45 : 1.0;
+      let moveX = Math.cos(bot.yaw) * bot.strafeDir * diff.strafeSpeed * strafeScale;
+      let moveZ = -Math.sin(bot.yaw) * bot.strafeDir * diff.strafeSpeed * strafeScale;
+
+      if (bot.archetype === 'rusher' && distToTarget > 9) {
+        moveX += (dx / distToTarget) * diff.strafeSpeed * 0.85;
+        moveZ += (dz / distToTarget) * diff.strafeSpeed * 0.85;
+      } else if (bot.archetype === 'breacher' && distToTarget > 12) {
+        moveX += (dx / distToTarget) * diff.strafeSpeed * 0.55;
+        moveZ += (dz / distToTarget) * diff.strafeSpeed * 0.55;
+      } else if (bot.archetype === 'marksman' && distToTarget < 14) {
+        moveX -= (dx / distToTarget) * diff.strafeSpeed * 0.65;
+        moveZ -= (dz / distToTarget) * diff.strafeSpeed * 0.65;
+      }
+
+      const res = resolvePlayerPhysics(bot.pos, bot.vy, moveX * dt, moveZ * dt, 0.38, getStanceHeight(bot.stance), dt, this.colliders, this.currentMapDef.bounds);
       bot.pos = { x: res.x, y: res.y, z: res.z };
       bot.vy = res.vy;
       bot.burstBloom = Math.max(0, bot.burstBloom - dt * 1.8);
@@ -3995,10 +4055,29 @@ export class GameEngine {
     }
   }
 
+  private isSmokeOccluded(a: Vec3, b: Vec3): boolean {
+    if (this.smokeZones.length === 0) return false;
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const abz = b.z - a.z;
+    const abLenSq = abx * abx + aby * aby + abz * abz;
+    if (abLenSq < 1e-4) return false;
+    for (const s of this.smokeZones) {
+      const t = Math.max(0, Math.min(1, ((s.x - a.x) * abx + (s.y - a.y) * aby + (s.z - a.z) * abz) / abLenSq));
+      const cx = a.x + abx * t;
+      const cy = a.y + aby * t;
+      const cz = a.z + abz * t;
+      const distSq = (cx - s.x) ** 2 + (cy - s.y) ** 2 + (cz - s.z) ** 2;
+      if (distSq <= s.radius * s.radius) return true;
+    }
+    return false;
+  }
+
   private detonateGrenade(g: ThrownGrenade): void {
     const owner = this.actors.find((a) => a.id === g.ownerId) ?? null;
     if (g.kind === 'smoke') {
       this.particles.spawnSmokeCloud(g.pos, 14);
+      this.smokeZones.push({ x: g.pos.x, y: g.pos.y + 1.4, z: g.pos.z, radius: 4.8, remaining: 11.0 });
       return;
     }
     if (g.kind === 'flash') {
@@ -4460,6 +4539,7 @@ export class GameEngine {
       e.preventDefault();
     }
     if (e.code === 'Escape') {
+      if (this.modalOpen) return;
       if (this.orbitalTargeting) {
         this.orbitalTargeting = false;
         return;
@@ -4900,7 +4980,12 @@ export class GameEngine {
       bounds: this.currentMapDef.bounds,
       fps: this.currentFps,
       frameTimeMs: Math.round(this.lastFrameMs * 10) / 10,
+      simTimeMs: Math.round(this.lastSimMs * 100) / 100,
       drawCalls: this.lastDrawCalls,
+      triangles: this.lastTriangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      activeActors: this.actors.length,
       activeParticles: this.particles.getActiveParticleCount(),
       snapshotTime: performance.now(),
     });
@@ -4919,10 +5004,13 @@ export class GameEngine {
     this.renderer.domElement.removeEventListener('mousedown', this.onMouseDownBound);
     this.renderer.domElement.removeEventListener('wheel', this.onWheelBound);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenuBound);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
     this.resizeObserver?.disconnect();
     this.exitPointerLockSafe();
     this.clearDynamicState();
     this.removeViewmodel();
+    disposeObjectTree(this.fppLegs, (m) => this.textures.isSharedMaterial(m));
     this.scene.remove(this.fppLegs);
     if (this.envRT) {
       this.envRT.dispose();

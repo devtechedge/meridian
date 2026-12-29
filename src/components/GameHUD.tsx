@@ -291,12 +291,17 @@ export function GameHUD({
         </div>
       )}
 
-      {/* Optional live performance telemetry strip (Settings -> Telemetry) */}
+      {/* Optional live developer diagnostics strip (Settings -> Telemetry) */}
       {showTelemetry && (
-        <div className="fixed bottom-1.5 left-1/2 -translate-x-1/2 pointer-events-none bg-black/65 border border-white/15 px-3 py-0.5 font-mono-num text-[10px] tracking-widest text-slate-300 flex items-center gap-3">
-          <span>{hud.fps} FPS</span>
+        <div className="fixed bottom-1.5 left-1/2 -translate-x-1/2 pointer-events-none bg-black/75 border border-white/15 px-3 py-0.5 font-mono-num text-[10px] tracking-wider text-slate-300 flex items-center gap-3 whitespace-nowrap">
+          <span className="text-cyan-300">{hud.fps} FPS</span>
           <span>{hud.frameTimeMs.toFixed(1)} ms</span>
+          <span>SIM {hud.simTimeMs.toFixed(2)} ms</span>
           <span>DRAW {hud.drawCalls}</span>
+          <span>TRIS {hud.triangles.toLocaleString()}</span>
+          <span>GEO {hud.geometries}</span>
+          <span>TEX {hud.textures}</span>
+          <span>ACT {hud.activeActors}</span>
           <span>FX {hud.activeParticles}</span>
         </div>
       )}

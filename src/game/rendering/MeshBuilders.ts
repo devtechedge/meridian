@@ -582,11 +582,12 @@ export function buildViewmodelRig(
   const gloveMat = textures.getFabricMaterial(0x282622, 0.88, 0.06);
   const knuckleMat = new THREE.MeshStandardMaterial({ color: 0x1d1f23, roughness: 0.48, metalness: 0.35 });
   const watchDialMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
+    color: 0xd8dedc,
     map: textures.getWatchDialTexture(),
-    emissive: new THREE.Color(0x4c6e5f),
-    emissiveIntensity: 0.42,
-    roughness: 0.18,
+    emissive: new THREE.Color(0x162922),
+    emissiveIntensity: 0.22,
+    roughness: 0.14,
+    metalness: 0.25,
   });
 
   // Left sculpted forearm sweeping naturally from lower-left into an authentic C-clamp grip
