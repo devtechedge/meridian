@@ -19,19 +19,23 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
 
       - name: TypeScript typecheck
-        run: npm run typecheck
+        run: bun run typecheck
 
       - name: ESLint
-        run: npm run lint
+        run: bun run lint
 
       - name: Unit tests
-        run: npx --yes tsx --test src/game/core/Physics.test.ts src/game/core/KillcamBuffer.test.ts src/game/ai/BotController.test.ts src/game/data/weapons.test.ts src/game/storage/Persistence.test.ts src/game/rendering/Disposal.test.ts
+        run: bunx tsx --test src/game/core/Physics.test.ts src/game/core/KillcamBuffer.test.ts src/game/ai/BotController.test.ts src/game/data/weapons.test.ts src/game/storage/Persistence.test.ts src/game/rendering/Disposal.test.ts
 
       - name: Production build
-        run: npm run build
+        run: bun run build
