@@ -23,18 +23,35 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://meridian-tau-snowy.vercel.app';
+const description =
+  'A procedural 3D tactical first-person shooter with multi-angle Ocular Rig cameras, interactive Gunsmith, Scorestreaks, Fracture Protocol wave survival, and smart bot combat.';
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: 'MERIDIAN // STATIC LINE',
-  description: 'A procedural 3D tactical first-person shooter with multi-angle Ocular Rig cameras, interactive Gunsmith, Scorestreaks, Fracture Protocol wave survival, and smart bot combat.',
+  description,
+  alternates: { canonical: '/' },
   openGraph: {
     title: 'MERIDIAN // STATIC LINE',
-    description: 'A procedural 3D tactical first-person shooter with multi-angle Ocular Rig cameras, interactive Gunsmith, Scorestreaks, Fracture Protocol wave survival, and smart bot combat.',
+    description,
     type: 'website',
+    url: '/',
+    siteName: 'MERIDIAN // STATIC LINE',
+    images: [
+      {
+        url: '/social-preview.png',
+        width: 1280,
+        height: 640,
+        alt: 'MERIDIAN // STATIC LINE lobby screen',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'MERIDIAN // STATIC LINE',
-    description: 'A procedural 3D tactical first-person shooter with multi-angle Ocular Rig cameras, interactive Gunsmith, Scorestreaks, Fracture Protocol wave survival, and smart bot combat.',
+    description,
+    images: ['/social-preview.png'],
   },
 };
 
