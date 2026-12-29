@@ -16,6 +16,10 @@ import {
   isCamoUnlocked,
 } from '../game/data/weapons';
 import {
+  computeWeaponComparisonDelta,
+  sampleFalloffCurve,
+} from '../game/combat/WeaponSystem';
+import {
   AttachmentSelection,
   CamoId,
   LoadoutSlot,
@@ -198,6 +202,82 @@ export function GunsmithModal({
                 );
               })}
             </div>
+
+            {/* Live DPS / TTK / Falloff Curve */}
+            {(() => {
+              const cmp = computeWeaponComparisonDelta(
+                weaponDef,
+                slot.attachments,
+                slot.perks.includes('rapid_rig')
+              );
+              const curve = sampleFalloffCurve(weaponDef, stats, 80, 10);
+              const maxDmg = Math.max(10, ...curve.map((p) => p.damage));
+              const pts = curve
+                .map((p, idx) => {
+                  const x = (idx / Math.max(1, curve.length - 1)) * 220;
+                  const y = 42 - (p.damage / maxDmg) * 34;
+                  return `${x.toFixed(1)},${y.toFixed(1)}`;
+                })
+                .join(' ');
+              const dpsDelta = cmp.dps - cmp.baseDps;
+              const ttkDelta = cmp.ttkMs - cmp.baseTtkMs;
+              return (
+                <div className="border-t border-white/10 pt-2.5 grid grid-cols-[1fr_228px] gap-4 items-center">
+                  <div className="grid grid-cols-3 gap-2 font-mono-num text-[11px]">
+                    <div>
+                      <div className="text-[10px] text-slate-400 uppercase">DPS</div>
+                      <div className="text-white font-semibold">
+                        {cmp.dps}{' '}
+                        {dpsDelta !== 0 && (
+                          <span className={dpsDelta > 0 ? 'text-cyan-300' : 'text-red-400'}>
+                            ({dpsDelta > 0 ? '+' : ''}
+                            {dpsDelta})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400 uppercase">TTK 100</div>
+                      <div className="text-white font-semibold">
+                        {cmp.ttkMs}ms{' '}
+                        {ttkDelta !== 0 && (
+                          <span className={ttkDelta < 0 ? 'text-cyan-300' : 'text-red-400'}>
+                            ({ttkDelta > 0 ? '+' : ''}
+                            {ttkDelta})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400 uppercase">ADS / RLD</div>
+                      <div className="text-white font-semibold">
+                        {Math.round(stats.adsTimeMs)}ms / {stats.reloadTimeSec.toFixed(1)}s
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex justify-between font-mono-num text-[9px] text-slate-400 uppercase">
+                      <span>0m · {curve[0]?.damage ?? 0}</span>
+                      <span>Falloff Curve</span>
+                      <span>80m · {curve[curve.length - 1]?.damage ?? 0}</span>
+                    </div>
+                    <svg
+                      viewBox="0 0 220 46"
+                      className="w-full h-11 bg-slate-900/80 border border-white/10"
+                      preserveAspectRatio="none"
+                    >
+                      <line x1="0" y1="24" x2="220" y2="24" stroke="rgba(255,255,255,0.08)" strokeDasharray="3 3" />
+                      <polyline
+                        fill="none"
+                        stroke="#22d3ee"
+                        strokeWidth="2"
+                        points={pts}
+                      />
+                    </svg>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Right: Customization Tabs */}

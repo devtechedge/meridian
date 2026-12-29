@@ -127,6 +127,72 @@ export function BarracksModal({
             </div>
           </div>
 
+          {/* Tactical Challenges */}
+          {career.challenges && career.challenges.length > 0 && (
+            <div>
+              <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase mb-2.5">
+                Tactical Challenges
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {career.challenges.map((ch) => {
+                  const pct = Math.min(100, Math.round((ch.progress / Math.max(1, ch.goal)) * 100));
+                  return (
+                    <div
+                      key={ch.id}
+                      className={`p-3 border ${
+                        ch.completed
+                          ? 'bg-cyan-950/30 border-cyan-500/40'
+                          : 'bg-slate-900/50 border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs mb-1.5">
+                        <span className={ch.completed ? 'text-cyan-300 font-semibold' : 'text-slate-200'}>
+                          {ch.label}
+                        </span>
+                        <span className="font-mono-num text-[10px] text-amber-400">
+                          +{ch.xpReward} XP
+                        </span>
+                      </div>
+                      <div className="h-1.5 bg-slate-800 overflow-hidden mb-1">
+                        <div
+                          className={ch.completed ? 'h-full bg-cyan-400' : 'h-full bg-amber-400'}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="text-[10px] font-mono-num text-slate-400 text-right">
+                        {ch.progress} / {ch.goal} {ch.completed ? '· COMPLETE' : ''}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Survival Top Runs */}
+          {career.survivalHighScores && career.survivalHighScores.length > 0 && (
+            <div>
+              <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase mb-2.5">
+                Fracture Protocol Top Runs
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {career.survivalHighScores.map((run, idx) => (
+                  <div
+                    key={`${run.mapId}-${run.dateIso}-${idx}`}
+                    className="flex items-center justify-between bg-slate-900/50 border border-white/8 px-3.5 py-1.5 text-xs font-mono-num"
+                  >
+                    <span className="text-slate-300 uppercase">
+                      #{idx + 1} · {run.mapId.replace('_', ' ')}
+                    </span>
+                    <span className="text-amber-400">WAVE {run.wave}</span>
+                    <span className="text-cyan-300">{run.kills} KILLS</span>
+                    <span className="text-slate-500">{run.dateIso}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-4">
             <span className="text-[11px] font-mono-num text-slate-500">
               Resets XP, rank, and weapon stats only. Loadouts, callsign, and settings are kept.

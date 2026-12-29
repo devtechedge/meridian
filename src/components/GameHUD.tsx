@@ -10,12 +10,14 @@ import {
   Zap,
 } from 'lucide-react';
 import { SCORESTREAK_LIST } from '../game/data/weapons';
-import { GameHUDState, ScorestreakId } from '../game/types';
+import { CrosshairSettings, GameHUDState, ScorestreakId } from '../game/types';
 import { MinimapCanvas } from './MinimapCanvas';
 
 interface GameHUDProps {
   hud: GameHUDState;
   showTelemetry?: boolean;
+  crosshair?: CrosshairSettings;
+  hudScale?: number;
   onTriggerStreak: (id: ScorestreakId) => void;
   onToggleCamera: () => void;
   onResumePointerLock: () => void;
@@ -40,6 +42,8 @@ function getHeadingLabel(yawRad: number): string {
 export function GameHUD({
   hud,
   showTelemetry = false,
+  crosshair,
+  hudScale = 1,
   onTriggerStreak,
   onToggleCamera,
   onResumePointerLock,
@@ -226,28 +230,68 @@ export function GameHUD({
         );
       })}
 
+      {/* Subtle Static Surge Sheet-Lightning Wash */}
+      {hud.lightningFlash > 0.04 && (
+        <div
+          className="fixed inset-0 pointer-events-none bg-cyan-100"
+          style={{ opacity: Math.min(0.22, hud.lightningFlash * 0.22) }}
+        />
+      )}
+
       {/* Center Dynamic Reticle & Hitmarkers */}
       {!hud.isSniperScoped && !hud.streaksActive.orbitalTargeting && hud.phase === 'live' && (
-        <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+        <div
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+          style={{ opacity: crosshair?.opacity ?? 0.9, transform: `translate(-50%, -50%) scale(${hudScale})` }}
+        >
           {/* Center dot */}
-          <div className="w-1 h-1 rounded-full bg-amber-400/95 shadow" />
-          {/* 4 reticle ticks */}
           <div
-            className="absolute left-1/2 w-[2px] h-2.5 -translate-x-1/2 bg-white/90"
-            style={{ bottom: `${crosshairGap}px` }}
+            className="rounded-full shadow"
+            style={{
+              width: `${Math.max(2, (crosshair?.thickness ?? 2) + 1)}px`,
+              height: `${Math.max(2, (crosshair?.thickness ?? 2) + 1)}px`,
+              backgroundColor: crosshair?.color ?? '#f59e0b',
+            }}
           />
-          <div
-            className="absolute left-1/2 w-[2px] h-2.5 -translate-x-1/2 bg-white/90"
-            style={{ top: `${crosshairGap}px` }}
-          />
-          <div
-            className="absolute top-1/2 h-[2px] w-2.5 -translate-y-1/2 bg-white/90"
-            style={{ right: `${crosshairGap}px` }}
-          />
-          <div
-            className="absolute top-1/2 h-[2px] w-2.5 -translate-y-1/2 bg-white/90"
-            style={{ left: `${crosshairGap}px` }}
-          />
+          {/* Reticle ticks honoring style/gap/thickness/color */}
+          {crosshair?.style !== 'dot' && (
+            <>
+              {crosshair?.style !== 't_shape' && (
+                <div
+                  className="absolute left-1/2 h-2.5 -translate-x-1/2"
+                  style={{
+                    bottom: `${(crosshair?.gap ?? crosshairGap) + (crosshair?.style === 'dynamic' ? crosshairGap * 0.35 : 0)}px`,
+                    width: `${crosshair?.thickness ?? 2}px`,
+                    backgroundColor: crosshair?.color ?? '#ffffff',
+                  }}
+                />
+              )}
+              <div
+                className="absolute left-1/2 h-2.5 -translate-x-1/2"
+                style={{
+                  top: `${(crosshair?.gap ?? crosshairGap) + (crosshair?.style === 'dynamic' ? crosshairGap * 0.35 : 0)}px`,
+                  width: `${crosshair?.thickness ?? 2}px`,
+                  backgroundColor: crosshair?.color ?? '#ffffff',
+                }}
+              />
+              <div
+                className="absolute top-1/2 w-2.5 -translate-y-1/2"
+                style={{
+                  right: `${(crosshair?.gap ?? crosshairGap) + (crosshair?.style === 'dynamic' ? crosshairGap * 0.35 : 0)}px`,
+                  height: `${crosshair?.thickness ?? 2}px`,
+                  backgroundColor: crosshair?.color ?? '#ffffff',
+                }}
+              />
+              <div
+                className="absolute top-1/2 w-2.5 -translate-y-1/2"
+                style={{
+                  left: `${(crosshair?.gap ?? crosshairGap) + (crosshair?.style === 'dynamic' ? crosshairGap * 0.35 : 0)}px`,
+                  height: `${crosshair?.thickness ?? 2}px`,
+                  backgroundColor: crosshair?.color ?? '#ffffff',
+                }}
+              />
+            </>
+          )}
 
           {/* Classic Hitmarker X */}
           {showHitmarker && (

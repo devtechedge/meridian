@@ -325,6 +325,8 @@ export function MeridianApp() {
         <GameHUD
           hud={hud}
           showTelemetry={profile.settings.showTelemetry}
+          crosshair={profile.settings.crosshair}
+          hudScale={profile.settings.hudScale}
           onTriggerStreak={(id: ScorestreakId) => engineRef.current?.triggerScorestreak(id)}
           onToggleCamera={() => engineRef.current?.toggleCameraMode()}
           onResumePointerLock={() => engineRef.current?.requestPointerLockSafe()}

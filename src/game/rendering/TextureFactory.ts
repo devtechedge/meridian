@@ -422,7 +422,7 @@ export class TextureFactory {
             const wet = Math.max(0, Math.min(1, (fbmTileable(u, v, 3, 3, 241) - 0.58) * 5.0));
             const spec = hash2d(x, y, 223);
             const grain = (spec - 0.5) * 0.14;
-            let lum = (0.19 + (macro - 0.5) * 0.07 + grain) * (1 - wet * 0.3);
+            const lum = (0.19 + (macro - 0.5) * 0.07 + grain) * (1 - wet * 0.3);
             const idx = (y * S + x) * 4;
             cImg.data[idx] = Math.min(255, Math.max(0, Math.round(lum * 255)));
             cImg.data[idx + 1] = Math.min(255, Math.max(0, Math.round((lum + 0.006) * 255)));

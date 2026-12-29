@@ -3,13 +3,17 @@ import {
   BOT_CALLSIGNS_BRINE,
   BOT_CALLSIGNS_HELIO,
   BOT_DIFFICULTIES,
+  FactionBlackboard,
+  clearPathCache,
   computeAStarPath,
   findNearestNode,
   pickArchetypeWeapon,
 } from '../ai/BotController';
 import { SoundEngine } from '../audio/SoundEngine';
+import { InputBufferState } from './InputManager';
 import { FIRING_RANGE_MAP, MAPS } from '../data/maps';
 import { disposeObjectTree } from '../rendering/Disposal';
+import { AtmosphereSystem } from '../world/AtmosphereSystem';
 import {
   CAMOS,
   PERKS,
@@ -44,14 +48,12 @@ import { TextureFactory } from '../rendering/TextureFactory';
 import {
   AABB,
   BotArchetype,
-  BotDifficulty,
   CameraMode,
   DamageIndicatorItem,
   DestructibleKind,
   EntityScoreEntry,
   FactionId,
   GameHUDState,
-  GameMode,
   HitZone,
   HitmarkerEvent,
   InfectedType,
@@ -326,6 +328,11 @@ export class GameEngine {
   private smokeZones: Array<{ x: number; y: number; z: number; radius: number; remaining: number }> = [];
   private modalOpen = false;
   private contextLost = false;
+  private atmosphere = new AtmosphereSystem();
+  private inputBuffer = new InputBufferState();
+  private helioBlackboard = new FactionBlackboard();
+  private brineBlackboard = new FactionBlackboard();
+  private lightningFlash = 0;
 
   // State
   private appMode: 'menu' | 'match' = 'menu';
@@ -555,7 +562,14 @@ export class GameEngine {
     this.particles = new ParticlePool(this.scene, maxP, this.textures);
 
     this.scene.add(this.mapGroup, this.actorsGroup, this.dynamicGroup);
-    this.sound.setVolumes(settings.masterVolume, settings.sfxVolume, settings.voiceCallouts);
+    this.sound.setVolumes(
+      settings.masterVolume,
+      settings.sfxVolume,
+      settings.voiceCallouts,
+      settings.ambientVolume,
+      settings.uiVolume,
+      settings.voiceVolume
+    );
 
     // Listeners
     this.onKeyDownBound = this.handleKeyDown.bind(this);
@@ -631,7 +645,14 @@ export class GameEngine {
 
   public updateSettings(settings: UserSettings): void {
     this.settings = { ...settings };
-    this.sound.setVolumes(settings.masterVolume, settings.sfxVolume, settings.voiceCallouts);
+    this.sound.setVolumes(
+      settings.masterVolume,
+      settings.sfxVolume,
+      settings.voiceCallouts,
+      settings.ambientVolume,
+      settings.uiVolume,
+      settings.voiceVolume
+    );
     this.renderer.setPixelRatio(this.computePixelRatio());
     const enableShadows = !this.isSoftwareGl && settings.graphicsQuality !== 'low';
     this.renderer.shadowMap.enabled = enableShadows;
@@ -1010,6 +1031,12 @@ export class GameEngine {
     this.exhaustFans = [];
     this.serverLedMeshes = [];
     this.smokeZones = [];
+    this.atmosphere.reset();
+    this.inputBuffer.reset();
+    this.helioBlackboard.clear();
+    this.brineBlackboard.clear();
+    clearPathCache();
+    this.lightningFlash = 0;
     this.concussionAlpha = 0;
     this.barrelObstructed = null;
     this.lastEnvSurge = false;
@@ -2414,14 +2441,18 @@ export class GameEngine {
         this.triggerStaticSurge();
       }
     }
+    // Static Surge storm atmosphere, sheet lightning, and delayed thunder
+    const atmo = this.atmosphere.step(dt, this.staticSurgeActive);
+    this.lightningFlash = atmo.lightningFlash;
+    if (atmo.thunderDue) {
+      this.sound.playThunder(atmo.thunderDue.intensity);
+    }
     if (this.staticSurgeActive) {
       this.staticSurgeTimer -= dt;
       this.lightningTimer -= dt;
       this.minimapStaticNoise = Math.max(0.15, Math.min(0.85, 0.35 + Math.sin(this.matchElapsed * 9) * 0.2));
-      if (this.lightningTimer <= 0) {
-        this.lightningTimer = 3.5 + Math.random() * 5.0;
-        this.sunLight.intensity = this.currentMapDef.sunIntensity * 1.45;
-        this.sound.playStaticSurgeThunder();
+      if (this.lightningFlash > 0.05) {
+        this.sunLight.intensity = this.currentMapDef.sunIntensity * (1.0 + this.lightningFlash * 0.85);
       }
       if (this.staticSurgeTimer <= 0) {
         this.staticSurgeActive = false;
@@ -2432,6 +2463,8 @@ export class GameEngine {
     } else {
       this.minimapStaticNoise = Math.max(0, this.minimapStaticNoise - dt * 1.5);
     }
+    this.helioBlackboard.prune(this.matchElapsed);
+    this.brineBlackboard.prune(this.matchElapsed);
 
     // Scorestreaks ticking
     if (this.reconDroneSec > 0) {
@@ -4977,6 +5010,7 @@ export class GameEngine {
       holdingBreath: isSniperScoped && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')),
       barrelObstructed: this.barrelObstructed,
       concussionAlpha: this.concussionAlpha,
+      lightningFlash: this.lightningFlash,
       bounds: this.currentMapDef.bounds,
       fps: this.currentFps,
       frameTimeMs: Math.round(this.lastFrameMs * 10) / 10,

@@ -35,7 +35,7 @@ jobs:
         run: bun run lint
 
       - name: Unit tests
-        run: bunx tsx --test src/game/core/Physics.test.ts src/game/core/KillcamBuffer.test.ts src/game/ai/BotController.test.ts src/game/data/weapons.test.ts src/game/storage/Persistence.test.ts src/game/rendering/Disposal.test.ts
+        run: bun run test
 
       - name: Production build
         run: bun run build

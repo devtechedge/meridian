@@ -24,6 +24,9 @@ export class SoundEngine {
   private tinnitusGain: GainNode | null = null;
   private masterVolume = 0.72;
   private sfxVolume = 0.85;
+  private ambientVolume = 0.6;
+  private uiVolume = 0.75;
+  private voiceVolume = 0.85;
   private voiceEnabled = true;
   private heartAccum = 0;
   private concussionTimer = 0;
@@ -86,9 +89,19 @@ export class SoundEngine {
     }
   }
 
-  public setVolumes(master: number, sfx: number, voiceCallouts: boolean): void {
+  public setVolumes(
+    master: number,
+    sfx: number,
+    voiceCallouts: boolean,
+    ambient = this.ambientVolume,
+    ui = this.uiVolume,
+    voice = this.voiceVolume
+  ): void {
     this.masterVolume = Math.max(0, Math.min(1, master));
     this.sfxVolume = Math.max(0, Math.min(1, sfx));
+    this.ambientVolume = Math.max(0, Math.min(1, ambient));
+    this.uiVolume = Math.max(0, Math.min(1, ui));
+    this.voiceVolume = Math.max(0, Math.min(1, voice));
     this.voiceEnabled = voiceCallouts;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.03);
@@ -96,6 +109,48 @@ export class SoundEngine {
     if (this.sfxGain && this.ctx) {
       this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.03);
     }
+    if (this.stormGain && this.ctx) {
+      this.stormGain.gain.setTargetAtTime(0.08 * this.ambientVolume, this.ctx.currentTime, 0.08);
+    }
+  }
+
+  public playThunder(intensity = 0.8): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.1, Math.min(1, intensity)) * this.ambientVolume * 0.55;
+
+    // Initial high-energy crack
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(920, now);
+    hp.frequency.exponentialRampToValueAtTime(140, now + 0.55);
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(vol * 0.65, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+    crack.connect(hp);
+    hp.connect(cg);
+    cg.connect(this.masterGain);
+    crack.start(now);
+    crack.stop(now + 0.7);
+
+    // Distant sub-bass rolling tail
+    const rumble = this.ctx.createBufferSource();
+    rumble.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(185, now);
+    lp.frequency.exponentialRampToValueAtTime(52, now + 2.6);
+    const rg = this.ctx.createGain();
+    rg.gain.setValueAtTime(0.001, now);
+    rg.gain.linearRampToValueAtTime(vol * 0.9, now + 0.14);
+    rg.gain.exponentialRampToValueAtTime(0.001, now + 2.9);
+    rumble.connect(lp);
+    lp.connect(rg);
+    rg.connect(this.masterGain);
+    rumble.start(now);
+    rumble.stop(now + 3.0);
   }
 
   private buildImpulseResponse(durationSec: number, decay: number, indoor: boolean): AudioBuffer {
@@ -610,7 +665,7 @@ export class SoundEngine {
     osc.stop(now + 0.36);
   }
 
-  public speakCallout(text: string): void {
+  public speakCallout(text: string, faction: 'helio' | 'brine' = 'helio'): void {
     if (!this.voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       // Short radio squelch burst before tactical comms
@@ -620,10 +675,10 @@ export class SoundEngine {
         sq.buffer = this.noiseBuffer;
         const bp = this.ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.value = 1850;
+        bp.frequency.value = faction === 'helio' ? 1950 : 1580;
         bp.Q.value = 2.8;
         const g = this.ctx.createGain();
-        g.gain.setValueAtTime(0.065, now);
+        g.gain.setValueAtTime(0.065 * this.voiceVolume, now);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
         sq.connect(bp);
         bp.connect(g);
@@ -632,9 +687,9 @@ export class SoundEngine {
         sq.stop(now + 0.08);
       }
       const utter = new SpeechSynthesisUtterance(text);
-      utter.rate = 1.15;
-      utter.pitch = 0.85;
-      utter.volume = Math.min(1, this.masterVolume * 0.65);
+      utter.rate = faction === 'helio' ? 1.15 : 1.04;
+      utter.pitch = faction === 'helio' ? 0.92 : 0.78;
+      utter.volume = Math.min(1, this.masterVolume * this.voiceVolume * 0.7);
       window.speechSynthesis.cancel();
       window.speechSynthesis.speak(utter);
     } catch {

@@ -540,6 +540,7 @@ export interface GameHUDState {
   holdingBreath: boolean;
   barrelObstructed: { sx: number; sy: number } | null;
   concussionAlpha: number;
+  lightningFlash: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   fps: number;
   frameTimeMs: number;
@@ -578,6 +579,33 @@ export interface MatchSummaryData {
   scoreboard: EntityScoreEntry[];
 }
 
+export type ColorblindMode = 'standard' | 'deuteranopia' | 'protanopia' | 'tritanopia';
+export type CrosshairStyle = 'classic' | 'dot' | 't_shape' | 'dynamic';
+
+export interface CrosshairSettings {
+  style: CrosshairStyle;
+  gap: number; // 2..16 px
+  thickness: number; // 1..4 px
+  opacity: number; // 0.25..1
+  color: string; // hex
+}
+
+export interface SurvivalHighScore {
+  mapId: MapId;
+  wave: number;
+  kills: number;
+  dateIso: string;
+}
+
+export interface ChallengeProgress {
+  id: string;
+  label: string;
+  progress: number;
+  goal: number;
+  xpReward: number;
+  completed: boolean;
+}
+
 export interface UserSettings {
   mouseSensitivity: number; // 0.2..3.0
   adsSensitivityMult: number; // 0.3..1.2
@@ -588,8 +616,16 @@ export interface UserSettings {
   graphicsQuality: 'low' | 'balanced' | 'ultra';
   masterVolume: number; // 0..1
   sfxVolume: number; // 0..1
+  ambientVolume: number; // 0..1
+  uiVolume: number; // 0..1
+  voiceVolume: number; // 0..1
   voiceCallouts: boolean;
   showTelemetry: boolean;
+  colorblindMode: ColorblindMode;
+  hudScale: number; // 0.8..1.25
+  screenShakeScale: number; // 0..1
+  crosshair: CrosshairSettings;
+  keybinds: Record<string, string>;
 }
 
 export interface CareerStats {
@@ -603,6 +639,8 @@ export interface CareerStats {
   longestKillstreak: number;
   highestWave: number;
   weaponKills: Partial<Record<WeaponId, number>>;
+  survivalHighScores: SurvivalHighScore[];
+  challenges: ChallengeProgress[];
 }
 
 export interface SavedProfile {

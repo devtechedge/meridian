@@ -2,6 +2,24 @@
 
 All notable changes to **MERIDIAN // STATIC LINE** are documented in this file.
 
+## [2.0.0] - 2026-12-29
+
+### Added
+- Extracted modular game-mode controllers (`src/game/modes/{ModeController,TdmMode,DominationMode,HardpointMode,SurvivalMode,RangeMode}.ts`), combat helpers (`src/game/combat/{WeaponSystem,ScorestreakSystem}.ts`), input buffering (`src/game/core/InputManager.ts`), and atmosphere simulation (`src/game/world/AtmosphereSystem.ts`).
+- Colorblind-safe faction palettes (`src/game/data/palettes.ts`), customizable crosshair, HUD scale, screen-shake slider, 5-channel audio mixer (master/SFX/ambient/UI/voice), and interactive keybind rebinding with conflict detection in `SettingsModal`.
+- Live DPS, TTK (100 HP), ADS/reload readout, and 0–80 m SVG damage falloff curve in `GunsmithModal`.
+- Tactical Challenges progress tracking and Fracture Protocol Top Runs leaderboard in `BarracksModal`.
+- Static Surge sheet-lightning flashes with speed-of-sound delayed thunder synthesis and faction-tinted voice callouts in `SoundEngine`.
+- 3D weighted `findNearestNode`, binary min-heap A* with path cache, LOS path smoothing, tactical cover scoring, angular reaction curves, and `FactionBlackboard` squad callouts/separation in `BotController`.
+- Expanded unit test suite to 39 passing tests across 9 test files.
+
+### Changed
+- Bumped profile schema to `v3` while retaining `STORAGE_KEY = 'meridian_static_line_profile_v1'` for automatic backward-compatible v1/v2→v3 migration.
+- Aligned `.github/workflows/ci.yml` with `bun.lock` (`oven-sh/setup-bun@v2` + `bun install --frozen-lockfile`), migrated ESLint to flat config (`FlatCompat`), aligned `eslint-config-next` to `15.4.9`, and removed unused template files/dependencies.
+
+### Fixed
+- Corrected Brine bot callsign typo from `SQUAL-07` to `SQUALL-07`.
+
 ## [1.2.0] - 2026-12-29
 
 ### Added

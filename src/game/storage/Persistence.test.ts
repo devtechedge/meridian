@@ -63,6 +63,8 @@ test('resetCareerProfile clears career stats while preserving callsign, loadouts
     profile,
     {
       victory: true,
+      mode: 'TDM',
+      mapId: 'drydock',
       playerKills: 18,
       playerDeaths: 4,
       playerHeadshots: 6,
@@ -75,12 +77,14 @@ test('resetCareerProfile clears career stats while preserving callsign, loadouts
 
   assert.equal(progressed.career.totalKills, 18);
   assert.equal(progressed.career.wins, 1);
+  assert.equal(progressed.schemaVersion, PROFILE_SCHEMA_VERSION);
 
   const reset = resetCareerProfile(progressed);
   assert.equal(reset.career.totalKills, 0);
   assert.equal(reset.career.xp, 0);
   assert.equal(reset.career.rank, 1);
   assert.deepEqual(reset.career.weaponKills, {});
+  assert.deepEqual(reset.career.survivalHighScores, []);
 
   // Preserved user configuration
   assert.equal(reset.callsign, 'NOMAD-4');
@@ -89,3 +93,53 @@ test('resetCareerProfile clears career stats while preserving callsign, loadouts
   assert.equal(reset.settings.baseFov, 95);
   assert.equal(reset.settings.showTelemetry, true);
 });
+
+test('validateAndMigrateProfile upgrades v2 profile to v3 with sanitized accessibility, mixer, crosshair, keybinds, and leaderboard', () => {
+  const v2 = {
+    schemaVersion: 2,
+    callsign: 'ECHO-3',
+    career: {
+      xp: 900,
+      totalKills: 42,
+      totalHeadshots: 16,
+      wins: 3,
+      highestWave: 6,
+      survivalHighScores: [
+        { mapId: 'drydock', wave: 3, kills: 20, dateIso: '2026-01-01' },
+        { mapId: 'invalid_map', wave: 99, kills: 999, dateIso: '2026-01-01' },
+        { mapId: 'relay', wave: 6, kills: 44, dateIso: '2026-02-01' },
+      ],
+    },
+    settings: {
+      colorblindMode: 'deuteranopia',
+      hudScale: 5.0,
+      screenShakeScale: -1,
+      ambientVolume: 1.8,
+      uiVolume: 0.4,
+      voiceVolume: 0.5,
+      crosshair: { style: 't_shape', gap: 99, thickness: 0, opacity: 0.1, color: 'not-a-hex' },
+      keybinds: { reload: 'KeyE', interact: 'bad key!!' },
+    },
+  };
+
+  const migrated = validateAndMigrateProfile(v2);
+  assert.equal(migrated.schemaVersion, 3);
+  assert.equal(migrated.settings.colorblindMode, 'deuteranopia');
+  assert.equal(migrated.settings.hudScale, 1.25);
+  assert.equal(migrated.settings.screenShakeScale, 0);
+  assert.equal(migrated.settings.ambientVolume, 1);
+  assert.equal(migrated.settings.uiVolume, 0.4);
+  assert.equal(migrated.settings.voiceVolume, 0.5);
+  assert.equal(migrated.settings.crosshair.style, 't_shape');
+  assert.equal(migrated.settings.crosshair.gap, 16);
+  assert.equal(migrated.settings.crosshair.thickness, 1);
+  assert.equal(migrated.settings.crosshair.opacity, 0.25);
+  assert.equal(migrated.settings.crosshair.color, '#f8fafc');
+  assert.equal(migrated.settings.keybinds.reload, 'KeyE');
+  assert.equal(migrated.settings.keybinds.interact, 'KeyF');
+
+  assert.equal(migrated.career.survivalHighScores.length, 2);
+  assert.equal(migrated.career.survivalHighScores[0].mapId, 'relay');
+  assert.ok(migrated.career.challenges.every((c) => c.completed));
+});
+

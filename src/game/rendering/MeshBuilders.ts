@@ -706,7 +706,6 @@ export function buildOperatorRig(
   const suitMat = isInfected
     ? textures.getCamoFabricMaterial('infected')
     : textures.getCamoFabricMaterial(faction === 'helio' ? 'multicam' : 'ranger_green');
-  const plateColor = isInfected ? 0x2b2025 : faction === 'helio' ? 0x5c5344 : 0x3b4436;
   const gearMat = textures.getMolleWebbingMaterial(isInfected ? '#2b2025' : faction === 'helio' ? '#5e5545' : '#3d4738');
   const armorMat = new THREE.MeshStandardMaterial({
     color: isInfected ? 0x2c1d22 : faction === 'helio' ? 0x6b6150 : 0x454f40,

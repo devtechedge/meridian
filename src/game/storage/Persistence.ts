@@ -1,3 +1,4 @@
+import { DEFAULT_KEYBINDS, KeybindAction } from '../core/InputManager';
 import {
   BARREL_ATTACHMENTS,
   CAMOS,
@@ -12,17 +13,24 @@ import {
 } from '../data/weapons';
 import {
   CamoId,
+  ChallengeProgress,
+  ColorblindMode,
+  CrosshairSettings,
+  CrosshairStyle,
   LoadoutSlot,
+  MapId,
   MatchSummaryData,
   PerkId,
   SavedProfile,
+  SurvivalHighScore,
   TacticalId,
   UserSettings,
   WeaponId,
 } from '../types';
 
-export const PROFILE_SCHEMA_VERSION = 2;
-const STORAGE_KEY = 'meridian_static_line_profile_v1';
+export const PROFILE_SCHEMA_VERSION = 3;
+// Intentionally retains v1 storage key so existing browser saves migrate automatically without data loss.
+export const STORAGE_KEY = 'meridian_static_line_profile_v1';
 
 const VALID_WEAPON_IDS = new Set<string>(Object.keys(WEAPONS));
 const VALID_CAMOS = new Set<string>(Object.keys(CAMOS));
@@ -35,6 +43,18 @@ const VALID_MAGAZINES = new Set<string>(Object.keys(MAGAZINE_ATTACHMENTS));
 const VALID_TACTICALS = new Set<string>(['flashbang', 'smoke']);
 const VALID_CAMERAS = new Set<string>(['FPP', 'TPP', 'BODYCAM']);
 const VALID_GRAPHICS = new Set<string>(['low', 'balanced', 'ultra']);
+const VALID_COLORBLIND = new Set<string>(['standard', 'deuteranopia', 'protanopia', 'tritanopia']);
+const VALID_CROSSHAIR_STYLES = new Set<string>(['classic', 'dot', 't_shape', 'dynamic']);
+const VALID_MAPS = new Set<string>(['drydock', 'relay', 'iron_crossing']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export const DEFAULT_CROSSHAIR: CrosshairSettings = {
+  style: 'classic',
+  gap: 6,
+  thickness: 2,
+  opacity: 0.9,
+  color: '#f8fafc',
+};
 
 export const DEFAULT_SETTINGS: UserSettings = {
   mouseSensitivity: 1.0,
@@ -46,9 +66,26 @@ export const DEFAULT_SETTINGS: UserSettings = {
   graphicsQuality: 'balanced',
   masterVolume: 0.72,
   sfxVolume: 0.85,
+  ambientVolume: 0.6,
+  uiVolume: 0.75,
+  voiceVolume: 0.85,
   voiceCallouts: true,
   showTelemetry: false,
+  colorblindMode: 'standard',
+  hudScale: 1.0,
+  screenShakeScale: 1.0,
+  crosshair: { ...DEFAULT_CROSSHAIR },
+  keybinds: { ...DEFAULT_KEYBINDS },
 };
+
+export function createDefaultChallenges(): ChallengeProgress[] {
+  return [
+    { id: 'c_headshots', label: 'Precision Marksman (15 Headshots)', progress: 0, goal: 15, xpReward: 600, completed: false },
+    { id: 'c_elims', label: 'Static Line Veteran (40 Eliminations)', progress: 0, goal: 40, xpReward: 850, completed: false },
+    { id: 'c_wins', label: 'Sector Dominance (3 Match Wins)', progress: 0, goal: 3, xpReward: 1000, completed: false },
+    { id: 'c_wave', label: 'Fracture Survivor (Reach Wave 5)', progress: 0, goal: 5, xpReward: 900, completed: false },
+  ];
+}
 
 function clampNum(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -81,6 +118,8 @@ export function createDefaultCareer() {
     longestKillstreak: 0,
     highestWave: 0,
     weaponKills: {} as Partial<Record<WeaponId, number>>,
+    survivalHighScores: [] as SurvivalHighScore[],
+    challenges: createDefaultChallenges(),
   };
 }
 
@@ -91,7 +130,11 @@ export function createDefaultProfile(): SavedProfile {
     loadouts: [cloneDefaultLoadout(0), cloneDefaultLoadout(1), cloneDefaultLoadout(2)],
     activeLoadoutIndex: 0,
     career: createDefaultCareer(),
-    settings: { ...DEFAULT_SETTINGS },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      crosshair: { ...DEFAULT_CROSSHAIR },
+      keybinds: { ...DEFAULT_KEYBINDS },
+    },
   };
 }
 
@@ -153,9 +196,54 @@ function sanitizeLoadout(raw: unknown, fallbackIndex: 0 | 1 | 2): LoadoutSlot {
   };
 }
 
+function sanitizeKeybinds(raw: unknown): Record<string, string> {
+  const result: Record<string, string> = { ...DEFAULT_KEYBINDS };
+  if (!raw || typeof raw !== 'object') return result;
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(DEFAULT_KEYBINDS) as KeybindAction[]) {
+    const val = obj[key];
+    if (typeof val === 'string' && /^[A-Za-z0-9]{1,18}$/.test(val.trim())) {
+      result[key] = val.trim();
+    }
+  }
+  return result;
+}
+
+function sanitizeCrosshair(raw: unknown): CrosshairSettings {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_CROSSHAIR };
+  const obj = raw as Record<string, unknown>;
+  return {
+    style:
+      typeof obj.style === 'string' && VALID_CROSSHAIR_STYLES.has(obj.style)
+        ? (obj.style as CrosshairStyle)
+        : DEFAULT_CROSSHAIR.style,
+    gap: Math.round(clampNum(obj.gap, 2, 16, DEFAULT_CROSSHAIR.gap)),
+    thickness: Math.round(clampNum(obj.thickness, 1, 4, DEFAULT_CROSSHAIR.thickness)),
+    opacity: clampNum(obj.opacity, 0.25, 1, DEFAULT_CROSSHAIR.opacity),
+    color: typeof obj.color === 'string' && HEX_COLOR_RE.test(obj.color) ? obj.color : DEFAULT_CROSSHAIR.color,
+  };
+}
+
+function sanitizeSurvivalScores(raw: unknown): SurvivalHighScore[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: SurvivalHighScore[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.mapId !== 'string' || !VALID_MAPS.has(obj.mapId)) continue;
+    valid.push({
+      mapId: obj.mapId as MapId,
+      wave: nonNegInt(obj.wave, 1),
+      kills: nonNegInt(obj.kills, 0),
+      dateIso: typeof obj.dateIso === 'string' ? obj.dateIso.slice(0, 10) : '2026-01-01',
+    });
+  }
+  return valid.sort((a, b) => b.wave - a.wave || b.kills - a.kills).slice(0, 5);
+}
+
 /**
- * Validates, clamps, and migrates any raw parsed JSON profile (including legacy v1 saves)
- * into a safe v2 SavedProfile. Pure function suitable for deterministic unit tests.
+ * Validates, clamps, and migrates any raw parsed JSON profile (v1/v2 -> v3)
+ * into a safe SavedProfile. Pure function suitable for deterministic unit tests.
  */
 export function validateAndMigrateProfile(raw: unknown): SavedProfile {
   const base = createDefaultProfile();
@@ -197,6 +285,24 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
     }
   }
 
+  const totalKills = nonNegInt(rawCareer.totalKills, 0);
+  const totalHeadshots = nonNegInt(rawCareer.totalHeadshots, 0);
+  const wins = nonNegInt(rawCareer.wins, 0);
+  const highestWave = nonNegInt(rawCareer.highestWave, 0);
+
+  const challenges = createDefaultChallenges().map((c) => {
+    const val =
+      c.id === 'c_headshots'
+        ? totalHeadshots
+        : c.id === 'c_elims'
+          ? totalKills
+          : c.id === 'c_wins'
+            ? wins
+            : highestWave;
+    const progress = Math.min(c.goal, val);
+    return { ...c, progress, completed: val >= c.goal };
+  });
+
   const rawSettings = (parsed.settings && typeof parsed.settings === 'object'
     ? parsed.settings
     : {}) as Record<string, unknown>;
@@ -217,10 +323,21 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
         : DEFAULT_SETTINGS.graphicsQuality,
     masterVolume: clampNum(rawSettings.masterVolume, 0, 1, DEFAULT_SETTINGS.masterVolume),
     sfxVolume: clampNum(rawSettings.sfxVolume, 0, 1, DEFAULT_SETTINGS.sfxVolume),
+    ambientVolume: clampNum(rawSettings.ambientVolume, 0, 1, DEFAULT_SETTINGS.ambientVolume),
+    uiVolume: clampNum(rawSettings.uiVolume, 0, 1, DEFAULT_SETTINGS.uiVolume),
+    voiceVolume: clampNum(rawSettings.voiceVolume, 0, 1, DEFAULT_SETTINGS.voiceVolume),
     voiceCallouts:
       typeof rawSettings.voiceCallouts === 'boolean' ? rawSettings.voiceCallouts : DEFAULT_SETTINGS.voiceCallouts,
     showTelemetry:
       typeof rawSettings.showTelemetry === 'boolean' ? rawSettings.showTelemetry : DEFAULT_SETTINGS.showTelemetry,
+    colorblindMode:
+      typeof rawSettings.colorblindMode === 'string' && VALID_COLORBLIND.has(rawSettings.colorblindMode)
+        ? (rawSettings.colorblindMode as ColorblindMode)
+        : DEFAULT_SETTINGS.colorblindMode,
+    hudScale: clampNum(rawSettings.hudScale, 0.8, 1.25, DEFAULT_SETTINGS.hudScale),
+    screenShakeScale: clampNum(rawSettings.screenShakeScale, 0, 1, DEFAULT_SETTINGS.screenShakeScale),
+    crosshair: sanitizeCrosshair(rawSettings.crosshair),
+    keybinds: sanitizeKeybinds(rawSettings.keybinds),
   };
 
   return {
@@ -231,14 +348,16 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
     career: {
       xp,
       rank: Math.max(1, computedRank),
-      totalKills: nonNegInt(rawCareer.totalKills, 0),
+      totalKills,
       totalDeaths: nonNegInt(rawCareer.totalDeaths, 0),
-      totalHeadshots: nonNegInt(rawCareer.totalHeadshots, 0),
+      totalHeadshots,
       matchesPlayed: nonNegInt(rawCareer.matchesPlayed, 0),
-      wins: nonNegInt(rawCareer.wins, 0),
+      wins,
       longestKillstreak: nonNegInt(rawCareer.longestKillstreak, 0),
-      highestWave: nonNegInt(rawCareer.highestWave, 0),
+      highestWave,
       weaponKills,
+      survivalHighScores: sanitizeSurvivalScores(rawCareer.survivalHighScores),
+      challenges,
     },
     settings,
   };
@@ -272,7 +391,7 @@ export function applyMatchToProfile(
   profile: SavedProfile,
   summary: Pick<
     MatchSummaryData,
-    'victory' | 'playerKills' | 'playerDeaths' | 'playerHeadshots' | 'playerLongestStreak' | 'waveReached' | 'xpEarned'
+    'victory' | 'mode' | 'mapId' | 'playerKills' | 'playerDeaths' | 'playerHeadshots' | 'playerLongestStreak' | 'waveReached' | 'xpEarned'
   >,
   weaponKillsDelta: Partial<Record<string, number>>
 ): SavedProfile {
@@ -284,20 +403,51 @@ export function applyMatchToProfile(
     const id = k as WeaponId;
     updatedWeaponKills[id] = (updatedWeaponKills[id] ?? 0) + Math.max(0, Math.floor(v ?? 0));
   }
+
+  const totalKills = profile.career.totalKills + Math.max(0, summary.playerKills);
+  const totalHeadshots = profile.career.totalHeadshots + Math.max(0, summary.playerHeadshots);
+  const wins = profile.career.wins + (summary.victory ? 1 : 0);
+  const highestWave = Math.max(profile.career.highestWave, summary.waveReached);
+
+  const survivalHighScores = [...(profile.career.survivalHighScores ?? [])];
+  if (summary.mode === 'SURVIVAL' && summary.waveReached > 0) {
+    survivalHighScores.push({
+      mapId: summary.mapId,
+      wave: summary.waveReached,
+      kills: Math.max(0, summary.playerKills),
+      dateIso: new Date().toISOString().slice(0, 10),
+    });
+    survivalHighScores.sort((a, b) => b.wave - a.wave || b.kills - a.kills);
+  }
+
+  const challenges = createDefaultChallenges().map((c) => {
+    const val =
+      c.id === 'c_headshots'
+        ? totalHeadshots
+        : c.id === 'c_elims'
+          ? totalKills
+          : c.id === 'c_wins'
+            ? wins
+            : highestWave;
+    return { ...c, progress: Math.min(c.goal, val), completed: val >= c.goal };
+  });
+
   const updated: SavedProfile = {
     ...profile,
     schemaVersion: PROFILE_SCHEMA_VERSION,
     career: {
       xp: newXp,
       rank: newRank,
-      totalKills: profile.career.totalKills + Math.max(0, summary.playerKills),
+      totalKills,
       totalDeaths: profile.career.totalDeaths + Math.max(0, summary.playerDeaths),
-      totalHeadshots: profile.career.totalHeadshots + Math.max(0, summary.playerHeadshots),
+      totalHeadshots,
       matchesPlayed: profile.career.matchesPlayed + 1,
-      wins: profile.career.wins + (summary.victory ? 1 : 0),
+      wins,
       longestKillstreak: Math.max(profile.career.longestKillstreak, summary.playerLongestStreak),
-      highestWave: Math.max(profile.career.highestWave, summary.waveReached),
+      highestWave,
       weaponKills: updatedWeaponKills,
+      survivalHighScores: survivalHighScores.slice(0, 5),
+      challenges,
     },
   };
   saveProfile(updated);
@@ -305,8 +455,8 @@ export function applyMatchToProfile(
 }
 
 /**
- * Resets ONLY career statistics & weapon kill counts while preserving custom
- * loadouts, active loadout slot, settings, and operator callsign.
+ * Resets ONLY career statistics, challenges, survival leaderboard & weapon kills while
+ * preserving custom loadouts, active loadout slot, settings, keybinds, and callsign.
  */
 export function resetCareerProfile(existing?: SavedProfile): SavedProfile {
   const current = existing ?? loadProfile();

@@ -796,7 +796,7 @@ export function computeWeaponStats(
   let hipSpread = base.hipSpread;
   let suppressed = base.suppressed;
   let hasLaser = base.hasLaser;
-  let opticZoomFov = optic.opticZoomFov ?? base.opticZoomFov;
+  const opticZoomFov = optic.opticZoomFov ?? base.opticZoomFov;
   let armorMultiplier = base.armorMultiplier;
   let penetrationPower = base.penetrationPower;
 
