@@ -1,5 +1,10 @@
-import { FactionId, ObjectiveStateHUD } from '../types';
-import { ModeController, ModeKillEvent, ModeScoreSnapshot } from './ModeController';
+import { ObjectiveStateHUD } from '../types';
+import {
+  ModeController,
+  ModeKillEvent,
+  ModeScoreSnapshot,
+  ModeVictoryResult,
+} from './ModeController';
 
 export class TdmMode implements ModeController {
   public readonly mode = 'TDM' as const;
@@ -35,17 +40,21 @@ export class TdmMode implements ModeController {
 
   public onKill(event: ModeKillEvent): void {
     if (event.killerFaction === event.victimFaction) return;
-    if (event.killerFaction === 'helio') this.scoreHelio++;
-    else this.scoreBrine++;
+    if (event.killerFaction === 'helio') {
+      this.scoreHelio = Math.min(this.targetScore, this.scoreHelio + 1);
+    } else {
+      this.scoreBrine = Math.min(this.targetScore, this.scoreBrine + 1);
+    }
   }
 
-  public checkVictory(): { ended: boolean; winner: FactionId | null } {
+  public checkVictory(): ModeVictoryResult {
     if (this.scoreHelio >= this.targetScore) return { ended: true, winner: 'helio' };
     if (this.scoreBrine >= this.targetScore) return { ended: true, winner: 'brine' };
     if (this.timeRemainingSec <= 0) {
+      if (this.scoreHelio === this.scoreBrine) return { ended: true, winner: 'draw' };
       return {
         ended: true,
-        winner: this.scoreHelio >= this.scoreBrine ? 'helio' : 'brine',
+        winner: this.scoreHelio > this.scoreBrine ? 'helio' : 'brine',
       };
     }
     return { ended: false, winner: null };

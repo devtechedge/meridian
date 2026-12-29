@@ -58,9 +58,81 @@ function makeCanvas(size = 512): [HTMLCanvasElement, CanvasRenderingContext2D] {
 }
 
 /**
- * Generates a tileable tangent-space normal map from a grayscale height canvas using Sobel derivatives.
+ * Fast tileable tangent-space normal map builder using a flat Uint8Array height buffer,
+ * precomputed wrapped row/column neighbor indices, and Math.sqrt normalization.
  */
 function buildNormalFromHeight(heightCanvas: HTMLCanvasElement, strength = 2.5): HTMLCanvasElement {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const srcCtx = heightCanvas.getContext('2d', { willReadFrequently: true })!;
+  const src = srcCtx.getImageData(0, 0, w, h).data;
+  const heights = new Uint8Array(w * h);
+  for (let i = 0, p = 0; i < heights.length; i++, p += 4) {
+    heights[i] = src[p];
+  }
+  return buildNormalFromBuffer(heights, w, h, strength);
+}
+
+function buildNormalFromBuffer(
+  heights: Uint8Array,
+  w: number,
+  h: number,
+  strength = 2.5
+): HTMLCanvasElement {
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = w;
+  outCanvas.height = h;
+  const outCtx = outCanvas.getContext('2d', { willReadFrequently: true })!;
+  const outImg = outCtx.createImageData(w, h);
+  const dst = outImg.data;
+  const inv255 = 1 / 255;
+  const s = strength * inv255;
+
+  const xPrev = new Int32Array(w);
+  const xNext = new Int32Array(w);
+  for (let x = 0; x < w; x++) {
+    xPrev[x] = x === 0 ? w - 1 : x - 1;
+    xNext[x] = x === w - 1 ? 0 : x + 1;
+  }
+
+  for (let y = 0; y < h; y++) {
+    const rPrev = (y === 0 ? h - 1 : y - 1) * w;
+    const rCurr = y * w;
+    const rNext = (y === h - 1 ? 0 : y + 1) * w;
+
+    for (let x = 0; x < w; x++) {
+      const xp = xPrev[x];
+      const xn = xNext[x];
+
+      const tl = heights[rPrev + xp];
+      const t = heights[rPrev + x];
+      const tr = heights[rPrev + xn];
+      const l = heights[rCurr + xp];
+      const r = heights[rCurr + xn];
+      const bl = heights[rNext + xp];
+      const b = heights[rNext + x];
+      const br = heights[rNext + xn];
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * s;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * s;
+      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1.0);
+
+      const idx = (rCurr + x) * 4;
+      dst[idx] = ((-dx * invLen * 0.5 + 0.5) * 255 + 0.5) | 0;
+      dst[idx + 1] = ((-dy * invLen * 0.5 + 0.5) * 255 + 0.5) | 0;
+      dst[idx + 2] = ((invLen * 0.5 + 0.5) * 255 + 0.5) | 0;
+      dst[idx + 3] = 255;
+    }
+  }
+  outCtx.putImageData(outImg, 0, 0);
+  return outCanvas;
+}
+
+/**
+ * Lightweight crevice ambient-occlusion map derived from heightfield curvature.
+ * Darkens recessed joints, corrugation troughs, and brick mortar without shadow cost.
+ */
+function buildAoFromHeight(heightCanvas: HTMLCanvasElement, strength = 0.72): HTMLCanvasElement {
   const w = heightCanvas.width;
   const h = heightCanvas.height;
   const srcCtx = heightCanvas.getContext('2d', { willReadFrequently: true })!;
@@ -71,33 +143,28 @@ function buildNormalFromHeight(heightCanvas: HTMLCanvasElement, strength = 2.5):
   const outCtx = outCanvas.getContext('2d', { willReadFrequently: true })!;
   const outImg = outCtx.createImageData(w, h);
   const dst = outImg.data;
-
-  const sample = (x: number, y: number): number => {
-    const wx = ((x % w) + w) % w;
-    const wy = ((y % h) + h) % h;
-    return src[(wy * w + wx) * 4] / 255;
-  };
+  const rad = 3;
 
   for (let y = 0; y < h; y++) {
+    const rCurr = y * w;
+    const rUp = (y >= rad ? y - rad : y + h - rad) * w;
+    const rDn = (y + rad < h ? y + rad : y + rad - h) * w;
     for (let x = 0; x < w; x++) {
-      const tl = sample(x - 1, y - 1);
-      const t = sample(x, y - 1);
-      const tr = sample(x + 1, y - 1);
-      const l = sample(x - 1, y);
-      const r = sample(x + 1, y);
-      const bl = sample(x - 1, y + 1);
-      const b = sample(x, y + 1);
-      const br = sample(x + 1, y + 1);
-
-      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
-      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
-      const dz = 1.0;
-      const invLen = 1 / Math.hypot(dx, dy, dz);
-
-      const idx = (y * w + x) * 4;
-      dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
-      dst[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
-      dst[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      const xl = x >= rad ? x - rad : x + w - rad;
+      const xr = x + rad < w ? x + rad : x + rad - w;
+      const c = src[(rCurr + x) * 4];
+      const avg =
+        (src[(rCurr + xl) * 4] +
+          src[(rCurr + xr) * 4] +
+          src[(rUp + x) * 4] +
+          src[(rDn + x) * 4]) *
+        0.25;
+      const cavity = Math.max(0, avg - c) / 255;
+      const ao = Math.max(78, Math.min(255, ((1 - cavity * strength * 1.9) * 255 + 0.5) | 0));
+      const idx = (rCurr + x) * 4;
+      dst[idx] = ao;
+      dst[idx + 1] = ao;
+      dst[idx + 2] = ao;
       dst[idx + 3] = 255;
     }
   }
@@ -107,20 +174,38 @@ function buildNormalFromHeight(heightCanvas: HTMLCanvasElement, strength = 2.5):
 
 export class TextureFactory {
   private materialCache = new Map<MaterialSurface, THREE.MeshStandardMaterial>();
+  private floorMatCache = new Map<string, THREE.MeshStandardMaterial>();
   private camoCache = new Map<CamoId, THREE.MeshStandardMaterial>();
   private fabricCache = new Map<string, THREE.MeshStandardMaterial>();
   private extraMatCache = new Map<string, THREE.Material>();
+  private sharedMaterialSet = new Set<THREE.Material>();
   private texturesToDispose: THREE.Texture[] = [];
   private materialsToDispose: THREE.Material[] = [];
   private maxAnisotropy = 1;
   private contactShadowMat: THREE.MeshBasicMaterial | null = null;
   private waterNormalTex: THREE.CanvasTexture | null = null;
+  private watchDialTex: THREE.CanvasTexture | null = null;
+  private muzzleFlashTex: THREE.CanvasTexture | null = null;
+  private bulletHoleTex: THREE.CanvasTexture | null = null;
+  private smokePuffTex: THREE.CanvasTexture | null = null;
+  private softParticleTex: THREE.CanvasTexture | null = null;
   public skyUniforms: { uTime: { value: number } } | null = null;
   public waterUniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 } } | null = null;
   public puddleUniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 } } | null = null;
 
   constructor(maxAnisotropy = 4) {
     this.maxAnisotropy = Math.max(1, maxAnisotropy);
+  }
+
+  private trackSharedMaterial<T extends THREE.Material>(mat: T): T {
+    this.sharedMaterialSet.add(mat);
+    return mat;
+  }
+
+  private registerExtraMaterial<T extends THREE.Material>(key: string, mat: T): T {
+    this.extraMatCache.set(key, mat);
+    this.materialsToDispose.push(mat);
+    return this.trackSharedMaterial(mat);
   }
 
   private wrapTex(canvas: HTMLCanvasElement, isColor: boolean, repeatX = 1, repeatY = 1): THREE.CanvasTexture {
@@ -285,7 +370,7 @@ export class TextureFactory {
     });
     this.fabricCache.set(key, mat);
     this.materialsToDispose.push(mat);
-    return mat;
+    return this.trackSharedMaterial(mat);
   }
 
   public getSurfaceMaterial(surface: MaterialSurface): THREE.MeshStandardMaterial {
@@ -293,614 +378,634 @@ export class TextureFactory {
     if (cached) return cached;
 
     let mat: THREE.MeshStandardMaterial;
-
     switch (surface) {
-      case 'concrete': {
-        const S = 512;
-        const [c, ctx] = makeCanvas(S);
-        const [h, hctx] = makeCanvas(S);
-        const [rm, rmctx] = makeCanvas(S);
-        const cImg = ctx.createImageData(S, S);
-        const hImg = hctx.createImageData(S, S);
-        const rImg = rmctx.createImageData(S, S);
-
-        for (let y = 0; y < S; y++) {
-          for (let x = 0; x < S; x++) {
-            const u = x / S;
-            const v = y / S;
-            const macro = fbmTileable(u, v, 4, 4, 101);
-            const micro = fbmTileable(u, v, 16, 2, 137);
-            const puddleNoise = fbmTileable(u, v, 3, 3, 211);
-            const isDamp = Math.max(0, Math.min(1, (puddleNoise - 0.6) * 5.2));
-            const stain = Math.max(0, fbmTileable(u, v, 6, 3, 307) - 0.58) * 1.4;
-            const grit = (hash2d(x, y, 17) - 0.5) * 0.08;
-
-            // Concrete albedo: rich weathered marine poured concrete with silt & glossy rain puddles
-            let lum = 0.45 + (macro - 0.5) * 0.22 + (micro - 0.5) * 0.1 + grit;
-            lum *= 1 - isDamp * 0.34 - stain * 0.26;
-            const r = Math.min(255, Math.max(0, Math.round((lum + stain * 0.035) * 255)));
-            const g = Math.min(255, Math.max(0, Math.round((lum + 0.008) * 255)));
-            const b = Math.min(255, Math.max(0, Math.round((lum + 0.016 + isDamp * 0.02) * 255)));
-
-            // Heightfield (puddles flatten mirror-smooth)
-            const hVal = isDamp > 0.5 ? 114 : Math.round((macro * 0.45 + micro * 0.55 + grit) * 228);
-
-            // Roughness: dry concrete ~0.92, wet rain puddles mirror-smooth ~0.06!
-            const roughVal = Math.round((0.92 - isDamp * 0.86 + (micro - 0.5) * 0.09) * 255);
-
-            const idx = (y * S + x) * 4;
-            cImg.data[idx] = r;
-            cImg.data[idx + 1] = g;
-            cImg.data[idx + 2] = b;
-            cImg.data[idx + 3] = 255;
-
-            hImg.data[idx] = hVal;
-            hImg.data[idx + 1] = hVal;
-            hImg.data[idx + 2] = hVal;
-            hImg.data[idx + 3] = 255;
-
-            const rv = Math.min(255, Math.max(14, roughVal));
-            rImg.data[idx] = rv;
-            rImg.data[idx + 1] = rv;
-            rImg.data[idx + 2] = rv;
-            rImg.data[idx + 3] = 255;
-          }
-        }
-        ctx.putImageData(cImg, 0, 0);
-        hctx.putImageData(hImg, 0, 0);
-        rmctx.putImageData(rImg, 0, 0);
-
-        // Subtle weathered expansion joints (NOT thick black game-grid stripes!)
-        ctx.strokeStyle = 'rgba(34,37,42,0.28)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(1, 1, S - 2, S - 2);
-        ctx.beginPath();
-        ctx.moveTo(0, S / 2);
-        ctx.lineTo(S, S / 2);
-        ctx.moveTo(S / 2, 0);
-        ctx.lineTo(S / 2, S);
-        ctx.stroke();
-
-        // Soft organic damp silt bleed & faint tire track wear
-        ctx.strokeStyle = 'rgba(20,23,28,0.12)';
-        ctx.lineWidth = 10;
-        ctx.strokeRect(4, 4, S - 8, S - 8);
-        ctx.fillStyle = 'rgba(18,20,24,0.06)';
-        ctx.fillRect(0, 96, S, 36);
-        ctx.fillRect(0, 340, S, 34);
-
-        hctx.strokeStyle = '#3c3c3c';
-        hctx.lineWidth = 6;
-        hctx.strokeRect(2, 2, S - 4, S - 4);
-        hctx.beginPath();
-        hctx.moveTo(0, S / 2);
-        hctx.lineTo(S, S / 2);
-        hctx.moveTo(S / 2, 0);
-        hctx.lineTo(S / 2, S);
-        hctx.stroke();
-
-        // Subtle rust tie-rod bolt holes near corners
-        const rand = seededRand(113);
-        for (let i = 0; i < 6; i++) {
-          const sx = rand() * S;
-          const sy = rand() * S;
-          ctx.strokeStyle = 'rgba(30,32,36,0.45)';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(sx, sy);
-          ctx.lineTo(sx + (rand() - 0.5) * 90, sy + (rand() - 0.5) * 90);
-          ctx.stroke();
-        }
-
-        const norm = buildNormalFromHeight(h, 2.8);
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.wrapTex(c, true),
-          normalMap: this.wrapTex(norm, false),
-          normalScale: new THREE.Vector2(0.85, 0.85),
-          roughnessMap: this.wrapTex(rm, false),
-          roughness: 1.0,
-          metalness: 0.08,
-        });
+      case 'concrete':
+        mat = this.buildConcreteMaterial();
         break;
-      }
-
-      case 'asphalt': {
-        const S = 512;
-        const [c, ctx] = makeCanvas(S);
-        const [h, hctx] = makeCanvas(S);
-        const [rm, rmctx] = makeCanvas(S);
-        const cImg = ctx.createImageData(S, S);
-        const hImg = hctx.createImageData(S, S);
-        const rImg = rmctx.createImageData(S, S);
-
-        for (let y = 0; y < S; y++) {
-          for (let x = 0; x < S; x++) {
-            const u = x / S;
-            const v = y / S;
-            const macro = fbmTileable(u, v, 4, 3, 202);
-            const wet = Math.max(0, Math.min(1, (fbmTileable(u, v, 3, 3, 241) - 0.58) * 5.0));
-            const spec = hash2d(x, y, 223);
-            const grain = (spec - 0.5) * 0.14;
-            const lum = (0.19 + (macro - 0.5) * 0.07 + grain) * (1 - wet * 0.3);
-            const idx = (y * S + x) * 4;
-            cImg.data[idx] = Math.min(255, Math.max(0, Math.round(lum * 255)));
-            cImg.data[idx + 1] = Math.min(255, Math.max(0, Math.round((lum + 0.006) * 255)));
-            cImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round((lum + 0.014) * 255)));
-            cImg.data[idx + 3] = 255;
-
-            const hv = wet > 0.6 ? 120 : Math.round(110 + grain * 260);
-            hImg.data[idx] = hv;
-            hImg.data[idx + 1] = hv;
-            hImg.data[idx + 2] = hv;
-            hImg.data[idx + 3] = 255;
-
-            const rv = Math.min(255, Math.max(24, Math.round((0.88 - wet * 0.68) * 255)));
-            rImg.data[idx] = rv;
-            rImg.data[idx + 1] = rv;
-            rImg.data[idx + 2] = rv;
-            rImg.data[idx + 3] = 255;
-          }
-        }
-        ctx.putImageData(cImg, 0, 0);
-        hctx.putImageData(hImg, 0, 0);
-        rmctx.putImageData(rImg, 0, 0);
-
-        // Weathered painted lane strip
-        ctx.fillStyle = 'rgba(218,176,88,0.16)';
-        ctx.fillRect(0, S / 2 - 12, S, 24);
-        const norm = buildNormalFromHeight(h, 2.4);
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.wrapTex(c, true),
-          normalMap: this.wrapTex(norm, false),
-          normalScale: new THREE.Vector2(0.9, 0.9),
-          roughnessMap: this.wrapTex(rm, false),
-          roughness: 1.0,
-          metalness: 0.12,
-        });
+      case 'asphalt':
+        mat = this.buildAsphaltMaterial();
         break;
-      }
-
-      case 'metal': {
-        const S = 512;
-        const [c, ctx] = makeCanvas(S);
-        const [h, hctx] = makeCanvas(S);
-        const [rm, rmctx] = makeCanvas(S);
-        const r = seededRand(303);
-
-        ctx.fillStyle = '#47515c';
-        ctx.fillRect(0, 0, S, S);
-        hctx.fillStyle = '#808080';
-        hctx.fillRect(0, 0, S, S);
-        rmctx.fillStyle = '#707070';
-        rmctx.fillRect(0, 0, S, S);
-
-        // Brushed anisotropic streaks + oil smudges
-        for (let y = 0; y < S; y += 2) {
-          const alpha = 0.025 + r() * 0.065;
-          ctx.fillStyle = r() > 0.5 ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha})`;
-          ctx.fillRect(0, y, S, 1.5);
-          const rv = 70 + Math.floor(r() * 55);
-          rmctx.fillStyle = `rgb(${rv},${rv},${rv})`;
-          rmctx.fillRect(0, y, S, 2);
-        }
-
-        // Subtle diamond-tread pattern on steel deck
-        hctx.fillStyle = '#b4b4b4';
-        ctx.fillStyle = 'rgba(255,255,255,0.05)';
-        for (let y = 16; y < S; y += 32) {
-          for (let x = 16; x < S; x += 32) {
-            hctx.save();
-            hctx.translate(x, y);
-            hctx.rotate(((x + y) / 32) % 2 === 0 ? Math.PI / 4 : -Math.PI / 4);
-            hctx.fillRect(-7, -2, 14, 4);
-            hctx.restore();
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.rotate(((x + y) / 32) % 2 === 0 ? Math.PI / 4 : -Math.PI / 4);
-            ctx.fillRect(-7, -2, 14, 4);
-            ctx.restore();
-          }
-        }
-
-        // Heavy steel panel seams & rivets
-        ctx.strokeStyle = 'rgba(14,18,24,0.82)';
-        ctx.lineWidth = 5;
-        ctx.strokeRect(4, 4, S - 8, S / 2 - 8);
-        ctx.strokeRect(4, S / 2 + 4, S - 8, S / 2 - 8);
-
-        hctx.strokeStyle = '#181818';
-        hctx.lineWidth = 7;
-        hctx.strokeRect(4, 4, S - 8, S / 2 - 8);
-        hctx.strokeRect(4, S / 2 + 4, S - 8, S / 2 - 8);
-
-        // Chipped edge highlights
-        ctx.strokeStyle = 'rgba(210,224,238,0.22)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(8, 8, S - 16, S / 2 - 16);
-        ctx.strokeRect(8, S / 2 + 8, S - 16, S / 2 - 16);
-
-        for (let x = 28; x < S - 20; x += 44) {
-          for (const y of [22, S / 2 - 22, S / 2 + 22, S - 22]) {
-            ctx.fillStyle = '#6c7987';
-            ctx.beginPath();
-            ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-            ctx.fill();
-            hctx.fillStyle = '#f0f0f0';
-            hctx.beginPath();
-            hctx.arc(x, y, 5, 0, Math.PI * 2);
-            hctx.fill();
-          }
-        }
-
-        // Oily weathering patches
-        for (let i = 0; i < 12; i++) {
-          const px = r() * S;
-          const py = r() * S;
-          const rad = 22 + r() * 48;
-          const grad = ctx.createRadialGradient(px, py, 2, px, py, rad);
-          grad.addColorStop(0, 'rgba(18,14,10,0.34)');
-          grad.addColorStop(1, 'rgba(18,14,10,0)');
-          ctx.fillStyle = grad;
-          ctx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
-        }
-
-        const norm = buildNormalFromHeight(h, 3.0);
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.wrapTex(c, true),
-          normalMap: this.wrapTex(norm, false),
-          normalScale: new THREE.Vector2(0.85, 0.85),
-          roughnessMap: this.wrapTex(rm, false),
-          roughness: 1.0,
-          metalness: 0.76,
-        });
+      case 'metal':
+        mat = this.buildMetalMaterial();
         break;
-      }
-
       case 'container_amber':
       case 'container_teal':
-      case 'container_slate': {
-        const S = 512;
-        const [c, ctx] = makeCanvas(S);
-        const [h, hctx] = makeCanvas(S);
-        const [rm, rmctx] = makeCanvas(S);
-        const r = seededRand(surface === 'container_amber' ? 401 : surface === 'container_teal' ? 402 : 403);
-        const baseColor =
-          surface === 'container_amber'
-            ? '#a9621c'
-            : surface === 'container_teal'
-              ? '#1e4f5c'
-              : '#343e49';
-        const lightColor =
-          surface === 'container_amber'
-            ? 'rgba(255,215,160,0.16)'
-            : surface === 'container_teal'
-              ? 'rgba(140,220,235,0.14)'
-              : 'rgba(195,210,225,0.12)';
-        const serial =
-          surface === 'container_amber'
-            ? 'MRDN 408912'
-            : surface === 'container_teal'
-              ? 'KSLU 229405'
-              : 'HRZN 774108';
-
-        ctx.fillStyle = baseColor;
-        ctx.fillRect(0, 0, S, S);
-        hctx.fillStyle = '#606060';
-        hctx.fillRect(0, 0, S, S);
-        rmctx.fillStyle = '#888888';
-        rmctx.fillRect(0, 0, S, S);
-
-        // Deep trapezoidal corrugated steel ribs
-        const ribW = 32;
-        for (let x = 0; x < S; x += ribW) {
-          const g = ctx.createLinearGradient(x, 0, x + ribW, 0);
-          g.addColorStop(0, 'rgba(0,0,0,0.34)');
-          g.addColorStop(0.22, lightColor);
-          g.addColorStop(0.55, lightColor);
-          g.addColorStop(0.78, 'rgba(0,0,0,0.28)');
-          g.addColorStop(1, 'rgba(0,0,0,0.34)');
-          ctx.fillStyle = g;
-          ctx.fillRect(x, 0, ribW, S);
-
-          const hg = hctx.createLinearGradient(x, 0, x + ribW, 0);
-          hg.addColorStop(0, '#222222');
-          hg.addColorStop(0.22, '#e6e6e6');
-          hg.addColorStop(0.65, '#e6e6e6');
-          hg.addColorStop(0.88, '#222222');
-          hg.addColorStop(1, '#222222');
-          hctx.fillStyle = hg;
-          hctx.fillRect(x, 0, ribW, S);
-        }
-
-        // Heavy welded frame rails & corner posts
-        ctx.fillStyle = 'rgba(18,22,28,0.72)';
-        ctx.fillRect(0, 0, S, 26);
-        ctx.fillRect(0, S - 28, S, 28);
-        ctx.fillRect(0, 0, 18, S);
-        ctx.fillRect(S - 18, 0, 18, S);
-        hctx.fillStyle = '#f2f2f2';
-        hctx.fillRect(0, 0, S, 24);
-        hctx.fillRect(0, S - 26, S, 26);
-
-        // Realistic vertical rust drip streaks from top rail & bottom splash grime
-        for (let i = 0; i < 65; i++) {
-          const rx = r() * S;
-          const rh = 35 + r() * 140;
-          const rg = ctx.createLinearGradient(rx, 24, rx, 24 + rh);
-          rg.addColorStop(0, 'rgba(92,38,14,0.42)');
-          rg.addColorStop(1, 'rgba(92,38,14,0)');
-          ctx.fillStyle = rg;
-          ctx.fillRect(rx, 24, 2 + r() * 5, rh);
-          rmctx.fillStyle = '#dcdcdc';
-          rmctx.fillRect(rx, 24, 3, rh * 0.7);
-        }
-        const botGrime = ctx.createLinearGradient(0, S - 110, 0, S);
-        botGrime.addColorStop(0, 'rgba(20,16,12,0)');
-        botGrime.addColorStop(1, 'rgba(24,18,12,0.52)');
-        ctx.fillStyle = botGrime;
-        ctx.fillRect(0, S - 110, S, 110);
-
-        // Paint chips & scuffs
-        for (let i = 0; i < 240; i++) {
-          const cx = r() * S;
-          const cy = r() * S;
-          ctx.fillStyle = r() > 0.45 ? 'rgba(65,30,14,0.28)' : 'rgba(215,225,235,0.16)';
-          ctx.fillRect(cx, cy, 2 + r() * 8, 2 + r() * 4);
-        }
-
-        // Authentic ISO container stencil markings
-        ctx.fillStyle = 'rgba(235,240,245,0.72)';
-        ctx.font = 'bold 26px monospace';
-        ctx.fillText(serial, 42, 78);
-        ctx.font = 'bold 16px monospace';
-        ctx.fillStyle = 'rgba(235,240,245,0.52)';
-        ctx.fillText('ISO 22G1 · MAX 30,480 KG', 42, 102);
-
-        // Hazard corner placard
-        ctx.fillStyle = 'rgba(235,175,35,0.85)';
-        ctx.fillRect(S - 92, 54, 48, 36);
-        ctx.strokeStyle = '#111827';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(S - 92, 54, 48, 36);
-
-        const norm = buildNormalFromHeight(h, 4.2);
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.wrapTex(c, true),
-          normalMap: this.wrapTex(norm, false),
-          normalScale: new THREE.Vector2(1.15, 1.15),
-          roughnessMap: this.wrapTex(rm, false),
-          roughness: 1.0,
-          metalness: 0.48,
-        });
+      case 'container_slate':
+        mat = this.buildContainerMaterial(surface);
         break;
-      }
-
-      case 'caution': {
-        const S = 512;
-        const [c, ctx] = makeCanvas(S);
-        const [h, hctx] = makeCanvas(S);
-        ctx.fillStyle = '#c88718';
-        ctx.fillRect(0, 0, S, S);
-        hctx.fillStyle = '#909090';
-        hctx.fillRect(0, 0, S, S);
-        ctx.fillStyle = '#171b22';
-        for (let i = -S; i < S * 2; i += 96) {
-          ctx.beginPath();
-          ctx.moveTo(i, 0);
-          ctx.lineTo(i + 48, 0);
-          ctx.lineTo(i + 48 + S, S);
-          ctx.lineTo(i + S, S);
-          ctx.closePath();
-          ctx.fill();
-        }
-        const r = seededRand(505);
-        for (let i = 0; i < 850; i++) {
-          const sx = r() * S;
-          const sy = r() * S;
-          ctx.fillStyle = r() > 0.35 ? 'rgba(18,16,14,0.22)' : 'rgba(205,215,225,0.12)';
-          ctx.fillRect(sx, sy, 3 + r() * 8, 2 + r() * 5);
-          hctx.fillStyle = r() > 0.5 ? '#707070' : '#a8a8a8';
-          hctx.fillRect(sx, sy, 4, 3);
-        }
-        const norm = buildNormalFromHeight(h, 2.0);
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.wrapTex(c, true),
-          normalMap: this.wrapTex(norm, false),
-          normalScale: new THREE.Vector2(0.55, 0.55),
-          roughness: 0.64,
-          metalness: 0.28,
-        });
+      case 'caution':
+        mat = this.buildCautionMaterial();
         break;
-      }
-
-      case 'tile': {
-        const S = 512;
-        const [c, ctx] = makeCanvas(S);
-        const [h, hctx] = makeCanvas(S);
-        const [rm, rmctx] = makeCanvas(S);
-        ctx.fillStyle = '#2a3038';
-        ctx.fillRect(0, 0, S, S);
-        hctx.fillStyle = '#242424';
-        hctx.fillRect(0, 0, S, S);
-        rmctx.fillStyle = '#dcdcdc';
-        rmctx.fillRect(0, 0, S, S);
-        const r = seededRand(606);
-        for (let gx = 0; gx < 4; gx++) {
-          for (let gy = 0; gy < 4; gy++) {
-            const shade = 74 + Math.floor(r() * 26);
-            ctx.fillStyle = `rgb(${shade},${shade + 6},${shade + 13})`;
-            ctx.fillRect(gx * 128 + 4, gy * 128 + 4, 120, 120);
-            hctx.fillStyle = '#c8c8c8';
-            hctx.fillRect(gx * 128 + 5, gy * 128 + 5, 118, 118);
-            const rv = 55 + Math.floor(r() * 35);
-            rmctx.fillStyle = `rgb(${rv},${rv},${rv})`;
-            rmctx.fillRect(gx * 128 + 5, gy * 128 + 5, 118, 118);
-          }
-        }
-        const norm = buildNormalFromHeight(h, 2.8);
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.wrapTex(c, true),
-          normalMap: this.wrapTex(norm, false),
-          normalScale: new THREE.Vector2(0.75, 0.75),
-          roughnessMap: this.wrapTex(rm, false),
-          roughness: 1.0,
-          metalness: 0.25,
-        });
+      case 'tile':
+        mat = this.buildTileMaterial();
         break;
-      }
-
-      case 'wood': {
-        const S = 512;
-        const [c, ctx] = makeCanvas(S);
-        const [h, hctx] = makeCanvas(S);
-        const r = seededRand(707);
-        ctx.fillStyle = '#7e5630';
-        ctx.fillRect(0, 0, S, S);
-        hctx.fillStyle = '#808080';
-        hctx.fillRect(0, 0, S, S);
-
-        // Layered timber planks & grain
-        for (let p = 0; p < 6; p++) {
-          const py = (p * S) / 6;
-          const ph = S / 6;
-          const tint = Math.round((r() - 0.5) * 24);
-          ctx.fillStyle = `rgb(${126 + tint},${86 + Math.round(tint * 0.7)},${48 + Math.round(tint * 0.5)})`;
-          ctx.fillRect(0, py + 2, S, ph - 4);
-          for (let y = py + 2; y < py + ph - 2; y += 2) {
-            ctx.fillStyle = r() > 0.5 ? 'rgba(35,18,6,0.18)' : 'rgba(255,215,165,0.09)';
-            ctx.fillRect(0, y, S, 1.5);
-            hctx.fillStyle = r() > 0.5 ? '#666' : '#a4a4a4';
-            hctx.fillRect(0, y, S, 2);
-          }
-          ctx.fillStyle = 'rgba(24,14,6,0.75)';
-          ctx.fillRect(0, py, S, 3);
-          hctx.fillStyle = '#1c1c1c';
-          hctx.fillRect(0, py, S, 4);
-        }
-
-        // Timber frame + diagonal bracing
-        ctx.strokeStyle = '#4e3319';
-        ctx.lineWidth = 28;
-        ctx.strokeRect(14, 14, S - 28, S - 28);
-        ctx.beginPath();
-        ctx.moveTo(24, 24);
-        ctx.lineTo(S - 24, S - 24);
-        ctx.stroke();
-
-        hctx.strokeStyle = '#ececec';
-        hctx.lineWidth = 26;
-        hctx.strokeRect(14, 14, S - 28, S - 28);
-        hctx.beginPath();
-        hctx.moveTo(24, 24);
-        hctx.lineTo(S - 24, S - 24);
-        hctx.stroke();
-
-        // Stencil arrows
-        ctx.fillStyle = 'rgba(20,16,12,0.55)';
-        ctx.font = 'bold 28px monospace';
-        ctx.fillText('FRAGILE', 56, 86);
-
-        const norm = buildNormalFromHeight(h, 3.0);
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.wrapTex(c, true),
-          normalMap: this.wrapTex(norm, false),
-          normalScale: new THREE.Vector2(0.95, 0.95),
-          roughness: 0.85,
-          metalness: 0.04,
-        });
+      case 'wood':
+        mat = this.buildWoodMaterial();
         break;
-      }
-
-      case 'glass': {
-        mat = new THREE.MeshPhysicalMaterial({
-          color: 0x99d9ea,
-          transparent: true,
-          opacity: 0.34,
-          roughness: 0.06,
-          metalness: 0.22,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.05,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        });
+      case 'glass':
+        mat = this.buildGlassMaterial();
         break;
-      }
-
-      case 'conduit': {
-        const [c, ctx] = makeCanvas(256);
-        const [h, hctx] = makeCanvas(256);
-        ctx.fillStyle = '#201b14';
-        ctx.fillRect(0, 0, 256, 256);
-        hctx.fillStyle = '#808080';
-        hctx.fillRect(0, 0, 256, 256);
-        for (const y of [48, 168]) {
-          ctx.fillStyle = '#f59e0b';
-          ctx.fillRect(0, y, 256, 32);
-          ctx.fillStyle = '#fef3c7';
-          ctx.fillRect(0, y + 10, 256, 12);
-          hctx.fillStyle = '#404040';
-          hctx.fillRect(0, y, 256, 32);
-        }
-        const norm = buildNormalFromHeight(h, 2.2);
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.wrapTex(c, true),
-          normalMap: this.wrapTex(norm, false),
-          emissive: new THREE.Color('#d97706'),
-          emissiveIntensity: 0.85,
-          roughness: 0.3,
-          metalness: 0.72,
-        });
+      case 'conduit':
+        mat = this.buildConduitMaterial();
         break;
-      }
-
-      case 'brick': {
-        const S = 512;
-        const [c, ctx] = makeCanvas(S);
-        const [h, hctx] = makeCanvas(S);
-        const r = seededRand(808);
-        ctx.fillStyle = '#2a2625';
-        ctx.fillRect(0, 0, S, S);
-        hctx.fillStyle = '#252525';
-        hctx.fillRect(0, 0, S, S);
-        for (let row = 0; row < 16; row++) {
-          const offset = (row % 2) * 32;
-          for (let col = -1; col < 9; col++) {
-            const v = 76 + Math.floor(r() * 38);
-            ctx.fillStyle = `rgb(${v + 18},${v - 2},${v - 12})`;
-            ctx.fillRect(col * 64 + offset + 3, row * 32 + 3, 58, 26);
-            hctx.fillStyle = '#cfcfcf';
-            hctx.fillRect(col * 64 + offset + 4, row * 32 + 4, 56, 24);
-          }
-        }
-        const norm = buildNormalFromHeight(h, 3.4);
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.wrapTex(c, true),
-          normalMap: this.wrapTex(norm, false),
-          normalScale: new THREE.Vector2(1.0, 1.0),
-          roughness: 0.9,
-          metalness: 0.04,
-        });
+      case 'brick':
+        mat = this.buildBrickMaterial();
         break;
-      }
     }
 
     this.materialCache.set(surface, mat);
-    return mat;
+    return this.trackSharedMaterial(mat);
+  }
+
+  private buildConcreteMaterial(): THREE.MeshStandardMaterial {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const [rm, rmctx] = makeCanvas(S);
+    const cImg = ctx.createImageData(S, S);
+    const hImg = hctx.createImageData(S, S);
+    const rImg = rmctx.createImageData(S, S);
+
+    for (let y = 0; y < S; y++) {
+      const v = y / S;
+      for (let x = 0; x < S; x++) {
+        const u = x / S;
+        const macro = fbmTileable(u, v, 4, 4, 101);
+        const micro = fbmTileable(u, v, 16, 2, 137);
+        const puddleNoise = fbmTileable(u, v, 3, 3, 211);
+        const isDamp = Math.max(0, Math.min(1, (puddleNoise - 0.6) * 5.2));
+        const stain = Math.max(0, fbmTileable(u, v, 6, 3, 307) - 0.58) * 1.4;
+        const grit = (hash2d(x, y, 17) - 0.5) * 0.08;
+
+        let lum = 0.45 + (macro - 0.5) * 0.22 + (micro - 0.5) * 0.1 + grit;
+        lum *= 1 - isDamp * 0.34 - stain * 0.26;
+        const r = Math.min(255, Math.max(0, ((lum + stain * 0.035) * 255 + 0.5) | 0));
+        const g = Math.min(255, Math.max(0, ((lum + 0.008) * 255 + 0.5) | 0));
+        const b = Math.min(255, Math.max(0, ((lum + 0.016 + isDamp * 0.02) * 255 + 0.5) | 0));
+        const hVal = isDamp > 0.5 ? 114 : ((macro * 0.45 + micro * 0.55 + grit) * 228 + 0.5) | 0;
+        const rv = Math.min(255, Math.max(14, ((0.92 - isDamp * 0.86 + (micro - 0.5) * 0.09) * 255 + 0.5) | 0));
+
+        const idx = (y * S + x) * 4;
+        cImg.data[idx] = r;
+        cImg.data[idx + 1] = g;
+        cImg.data[idx + 2] = b;
+        cImg.data[idx + 3] = 255;
+
+        hImg.data[idx] = hVal;
+        hImg.data[idx + 1] = hVal;
+        hImg.data[idx + 2] = hVal;
+        hImg.data[idx + 3] = 255;
+
+        rImg.data[idx] = rv;
+        rImg.data[idx + 1] = rv;
+        rImg.data[idx + 2] = rv;
+        rImg.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(cImg, 0, 0);
+    hctx.putImageData(hImg, 0, 0);
+    rmctx.putImageData(rImg, 0, 0);
+
+    ctx.strokeStyle = 'rgba(34,37,42,0.28)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, S - 2, S - 2);
+    ctx.beginPath();
+    ctx.moveTo(0, S / 2);
+    ctx.lineTo(S, S / 2);
+    ctx.moveTo(S / 2, 0);
+    ctx.lineTo(S / 2, S);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(20,23,28,0.12)';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(4, 4, S - 8, S - 8);
+    ctx.fillStyle = 'rgba(18,20,24,0.06)';
+    ctx.fillRect(0, 96, S, 36);
+    ctx.fillRect(0, 340, S, 34);
+
+    hctx.strokeStyle = '#3c3c3c';
+    hctx.lineWidth = 6;
+    hctx.strokeRect(2, 2, S - 4, S - 4);
+    hctx.beginPath();
+    hctx.moveTo(0, S / 2);
+    hctx.lineTo(S, S / 2);
+    hctx.moveTo(S / 2, 0);
+    hctx.lineTo(S / 2, S);
+    hctx.stroke();
+
+    const rand = seededRand(113);
+    for (let i = 0; i < 6; i++) {
+      const sx = rand() * S;
+      const sy = rand() * S;
+      ctx.strokeStyle = 'rgba(30,32,36,0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + (rand() - 0.5) * 90, sy + (rand() - 0.5) * 90);
+      ctx.stroke();
+    }
+
+    const norm = buildNormalFromHeight(h, 2.8);
+    const ao = buildAoFromHeight(h, 0.72);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(norm, false),
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: this.wrapTex(rm, false),
+      aoMap: this.wrapTex(ao, false),
+      aoMapIntensity: 0.65,
+      roughness: 1.0,
+      metalness: 0.08,
+    });
+  }
+
+  private buildAsphaltMaterial(): THREE.MeshStandardMaterial {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const [rm, rmctx] = makeCanvas(S);
+    const cImg = ctx.createImageData(S, S);
+    const hImg = hctx.createImageData(S, S);
+    const rImg = rmctx.createImageData(S, S);
+
+    for (let y = 0; y < S; y++) {
+      const v = y / S;
+      for (let x = 0; x < S; x++) {
+        const u = x / S;
+        const macro = fbmTileable(u, v, 4, 3, 202);
+        const wet = Math.max(0, Math.min(1, (fbmTileable(u, v, 3, 3, 241) - 0.58) * 5.0));
+        const spec = hash2d(x, y, 223);
+        const grain = (spec - 0.5) * 0.14;
+        const lum = (0.19 + (macro - 0.5) * 0.07 + grain) * (1 - wet * 0.3);
+        const idx = (y * S + x) * 4;
+        cImg.data[idx] = Math.min(255, Math.max(0, (lum * 255 + 0.5) | 0));
+        cImg.data[idx + 1] = Math.min(255, Math.max(0, ((lum + 0.006) * 255 + 0.5) | 0));
+        cImg.data[idx + 2] = Math.min(255, Math.max(0, ((lum + 0.014) * 255 + 0.5) | 0));
+        cImg.data[idx + 3] = 255;
+
+        const hv = wet > 0.6 ? 120 : (110 + grain * 260 + 0.5) | 0;
+        hImg.data[idx] = hv;
+        hImg.data[idx + 1] = hv;
+        hImg.data[idx + 2] = hv;
+        hImg.data[idx + 3] = 255;
+
+        const rv = Math.min(255, Math.max(24, ((0.88 - wet * 0.68) * 255 + 0.5) | 0));
+        rImg.data[idx] = rv;
+        rImg.data[idx + 1] = rv;
+        rImg.data[idx + 2] = rv;
+        rImg.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(cImg, 0, 0);
+    hctx.putImageData(hImg, 0, 0);
+    rmctx.putImageData(rImg, 0, 0);
+
+    ctx.fillStyle = 'rgba(218,176,88,0.16)';
+    ctx.fillRect(0, S / 2 - 12, S, 24);
+    const norm = buildNormalFromHeight(h, 2.4);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(norm, false),
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: this.wrapTex(rm, false),
+      roughness: 1.0,
+      metalness: 0.12,
+    });
+  }
+
+  private buildMetalMaterial(): THREE.MeshStandardMaterial {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const [rm, rmctx] = makeCanvas(S);
+    const r = seededRand(303);
+
+    ctx.fillStyle = '#47515c';
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#808080';
+    hctx.fillRect(0, 0, S, S);
+    rmctx.fillStyle = '#707070';
+    rmctx.fillRect(0, 0, S, S);
+
+    for (let y = 0; y < S; y += 2) {
+      const alpha = 0.025 + r() * 0.065;
+      ctx.fillStyle = r() > 0.5 ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha})`;
+      ctx.fillRect(0, y, S, 1.5);
+      const rv = 70 + Math.floor(r() * 55);
+      rmctx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rmctx.fillRect(0, y, S, 2);
+    }
+
+    hctx.fillStyle = '#b4b4b4';
+    ctx.fillStyle = 'rgba(255,255,255,0.05)';
+    for (let y = 16; y < S; y += 32) {
+      for (let x = 16; x < S; x += 32) {
+        hctx.save();
+        hctx.translate(x, y);
+        hctx.rotate(((x + y) / 32) % 2 === 0 ? Math.PI / 4 : -Math.PI / 4);
+        hctx.fillRect(-7, -2, 14, 4);
+        hctx.restore();
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(((x + y) / 32) % 2 === 0 ? Math.PI / 4 : -Math.PI / 4);
+        ctx.fillRect(-7, -2, 14, 4);
+        ctx.restore();
+      }
+    }
+
+    ctx.strokeStyle = 'rgba(14,18,24,0.82)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(4, 4, S - 8, S / 2 - 8);
+    ctx.strokeRect(4, S / 2 + 4, S - 8, S / 2 - 8);
+
+    hctx.strokeStyle = '#181818';
+    hctx.lineWidth = 7;
+    hctx.strokeRect(4, 4, S - 8, S / 2 - 8);
+    hctx.strokeRect(4, S / 2 + 4, S - 8, S / 2 - 8);
+
+    ctx.strokeStyle = 'rgba(210,224,238,0.22)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(8, 8, S - 16, S / 2 - 16);
+    ctx.strokeRect(8, S / 2 + 8, S - 16, S / 2 - 16);
+
+    for (let x = 28; x < S - 20; x += 44) {
+      for (const y of [22, S / 2 - 22, S / 2 + 22, S - 22]) {
+        ctx.fillStyle = '#6c7987';
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        hctx.fillStyle = '#f0f0f0';
+        hctx.beginPath();
+        hctx.arc(x, y, 5, 0, Math.PI * 2);
+        hctx.fill();
+      }
+    }
+
+    for (let i = 0; i < 12; i++) {
+      const px = r() * S;
+      const py = r() * S;
+      const rad = 22 + r() * 48;
+      const grad = ctx.createRadialGradient(px, py, 2, px, py, rad);
+      grad.addColorStop(0, 'rgba(18,14,10,0.34)');
+      grad.addColorStop(1, 'rgba(18,14,10,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+    }
+
+    const norm = buildNormalFromHeight(h, 3.0);
+    const ao = buildAoFromHeight(h, 0.78);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(norm, false),
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: this.wrapTex(rm, false),
+      aoMap: this.wrapTex(ao, false),
+      aoMapIntensity: 0.7,
+      roughness: 1.0,
+      metalness: 0.76,
+    });
+  }
+
+  private buildContainerMaterial(
+    surface: 'container_amber' | 'container_teal' | 'container_slate'
+  ): THREE.MeshStandardMaterial {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const [rm, rmctx] = makeCanvas(S);
+    const r = seededRand(surface === 'container_amber' ? 401 : surface === 'container_teal' ? 402 : 403);
+    const baseColor =
+      surface === 'container_amber'
+        ? '#a9621c'
+        : surface === 'container_teal'
+          ? '#1e4f5c'
+          : '#343e49';
+    const lightColor =
+      surface === 'container_amber'
+        ? 'rgba(255,215,160,0.16)'
+        : surface === 'container_teal'
+          ? 'rgba(140,220,235,0.14)'
+          : 'rgba(195,210,225,0.12)';
+    const serial =
+      surface === 'container_amber'
+        ? 'MRDN 408912'
+        : surface === 'container_teal'
+          ? 'KSLU 229405'
+          : 'HRZN 774108';
+
+    ctx.fillStyle = baseColor;
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#606060';
+    hctx.fillRect(0, 0, S, S);
+    rmctx.fillStyle = '#888888';
+    rmctx.fillRect(0, 0, S, S);
+
+    const ribW = 32;
+    for (let x = 0; x < S; x += ribW) {
+      const g = ctx.createLinearGradient(x, 0, x + ribW, 0);
+      g.addColorStop(0, 'rgba(0,0,0,0.34)');
+      g.addColorStop(0.22, lightColor);
+      g.addColorStop(0.55, lightColor);
+      g.addColorStop(0.78, 'rgba(0,0,0,0.28)');
+      g.addColorStop(1, 'rgba(0,0,0,0.34)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, 0, ribW, S);
+
+      const hg = hctx.createLinearGradient(x, 0, x + ribW, 0);
+      hg.addColorStop(0, '#222222');
+      hg.addColorStop(0.22, '#e6e6e6');
+      hg.addColorStop(0.65, '#e6e6e6');
+      hg.addColorStop(0.88, '#222222');
+      hg.addColorStop(1, '#222222');
+      hctx.fillStyle = hg;
+      hctx.fillRect(x, 0, ribW, S);
+    }
+
+    ctx.fillStyle = 'rgba(18,22,28,0.72)';
+    ctx.fillRect(0, 0, S, 26);
+    ctx.fillRect(0, S - 28, S, 28);
+    ctx.fillRect(0, 0, 18, S);
+    ctx.fillRect(S - 18, 0, 18, S);
+    hctx.fillStyle = '#f2f2f2';
+    hctx.fillRect(0, 0, S, 24);
+    hctx.fillRect(0, S - 26, S, 26);
+
+    for (let i = 0; i < 65; i++) {
+      const rx = r() * S;
+      const rh = 35 + r() * 140;
+      const rg = ctx.createLinearGradient(rx, 24, rx, 24 + rh);
+      rg.addColorStop(0, 'rgba(92,38,14,0.42)');
+      rg.addColorStop(1, 'rgba(92,38,14,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(rx, 24, 2 + r() * 5, rh);
+      rmctx.fillStyle = '#dcdcdc';
+      rmctx.fillRect(rx, 24, 3, rh * 0.7);
+    }
+    const botGrime = ctx.createLinearGradient(0, S - 110, 0, S);
+    botGrime.addColorStop(0, 'rgba(20,16,12,0)');
+    botGrime.addColorStop(1, 'rgba(24,18,12,0.52)');
+    ctx.fillStyle = botGrime;
+    ctx.fillRect(0, S - 110, S, 110);
+
+    for (let i = 0; i < 240; i++) {
+      const cx = r() * S;
+      const cy = r() * S;
+      ctx.fillStyle = r() > 0.45 ? 'rgba(65,30,14,0.28)' : 'rgba(215,225,235,0.16)';
+      ctx.fillRect(cx, cy, 2 + r() * 8, 2 + r() * 4);
+    }
+
+    ctx.fillStyle = 'rgba(235,240,245,0.72)';
+    ctx.font = 'bold 26px monospace';
+    ctx.fillText(serial, 42, 78);
+    ctx.font = 'bold 16px monospace';
+    ctx.fillStyle = 'rgba(235,240,245,0.52)';
+    ctx.fillText('ISO 22G1 · MAX 30,480 KG', 42, 102);
+
+    ctx.fillStyle = 'rgba(235,175,35,0.85)';
+    ctx.fillRect(S - 92, 54, 48, 36);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(S - 92, 54, 48, 36);
+
+    const norm = buildNormalFromHeight(h, 4.2);
+    const ao = buildAoFromHeight(h, 0.85);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(norm, false),
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: this.wrapTex(rm, false),
+      aoMap: this.wrapTex(ao, false),
+      aoMapIntensity: 0.75,
+      roughness: 1.0,
+      metalness: 0.48,
+    });
+  }
+
+  private buildCautionMaterial(): THREE.MeshStandardMaterial {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    ctx.fillStyle = '#c88718';
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#909090';
+    hctx.fillRect(0, 0, S, S);
+    ctx.fillStyle = '#171b22';
+    for (let i = -S; i < S * 2; i += 96) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + 48, 0);
+      ctx.lineTo(i + 48 + S, S);
+      ctx.lineTo(i + S, S);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const r = seededRand(505);
+    for (let i = 0; i < 850; i++) {
+      const sx = r() * S;
+      const sy = r() * S;
+      ctx.fillStyle = r() > 0.35 ? 'rgba(18,16,14,0.22)' : 'rgba(205,215,225,0.12)';
+      ctx.fillRect(sx, sy, 3 + r() * 8, 2 + r() * 5);
+      hctx.fillStyle = r() > 0.5 ? '#707070' : '#a8a8a8';
+      hctx.fillRect(sx, sy, 4, 3);
+    }
+    const norm = buildNormalFromHeight(h, 2.0);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(norm, false),
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.64,
+      metalness: 0.28,
+    });
+  }
+
+  private buildTileMaterial(): THREE.MeshStandardMaterial {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const [rm, rmctx] = makeCanvas(S);
+    ctx.fillStyle = '#2a3038';
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#242424';
+    hctx.fillRect(0, 0, S, S);
+    rmctx.fillStyle = '#dcdcdc';
+    rmctx.fillRect(0, 0, S, S);
+    const r = seededRand(606);
+    for (let gx = 0; gx < 4; gx++) {
+      for (let gy = 0; gy < 4; gy++) {
+        const shade = 74 + Math.floor(r() * 26);
+        ctx.fillStyle = `rgb(${shade},${shade + 6},${shade + 13})`;
+        ctx.fillRect(gx * 128 + 4, gy * 128 + 4, 120, 120);
+        hctx.fillStyle = '#c8c8c8';
+        hctx.fillRect(gx * 128 + 5, gy * 128 + 5, 118, 118);
+        const rv = 55 + Math.floor(r() * 35);
+        rmctx.fillStyle = `rgb(${rv},${rv},${rv})`;
+        rmctx.fillRect(gx * 128 + 5, gy * 128 + 5, 118, 118);
+      }
+    }
+    const norm = buildNormalFromHeight(h, 2.8);
+    const ao = buildAoFromHeight(h, 0.72);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(norm, false),
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: this.wrapTex(rm, false),
+      aoMap: this.wrapTex(ao, false),
+      aoMapIntensity: 0.65,
+      roughness: 1.0,
+      metalness: 0.25,
+    });
+  }
+
+  private buildWoodMaterial(): THREE.MeshStandardMaterial {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const r = seededRand(707);
+    ctx.fillStyle = '#7e5630';
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#808080';
+    hctx.fillRect(0, 0, S, S);
+
+    for (let p = 0; p < 6; p++) {
+      const py = (p * S) / 6;
+      const ph = S / 6;
+      const tint = Math.round((r() - 0.5) * 24);
+      ctx.fillStyle = `rgb(${126 + tint},${86 + Math.round(tint * 0.7)},${48 + Math.round(tint * 0.5)})`;
+      ctx.fillRect(0, py + 2, S, ph - 4);
+      for (let y = py + 2; y < py + ph - 2; y += 2) {
+        ctx.fillStyle = r() > 0.5 ? 'rgba(35,18,6,0.18)' : 'rgba(255,215,165,0.09)';
+        ctx.fillRect(0, y, S, 1.5);
+        hctx.fillStyle = r() > 0.5 ? '#666' : '#a4a4a4';
+        hctx.fillRect(0, y, S, 2);
+      }
+      ctx.fillStyle = 'rgba(24,14,6,0.75)';
+      ctx.fillRect(0, py, S, 3);
+      hctx.fillStyle = '#1c1c1c';
+      hctx.fillRect(0, py, S, 4);
+    }
+
+    ctx.strokeStyle = '#4e3319';
+    ctx.lineWidth = 28;
+    ctx.strokeRect(14, 14, S - 28, S - 28);
+    ctx.beginPath();
+    ctx.moveTo(24, 24);
+    ctx.lineTo(S - 24, S - 24);
+    ctx.stroke();
+
+    hctx.strokeStyle = '#ececec';
+    hctx.lineWidth = 26;
+    hctx.strokeRect(14, 14, S - 28, S - 28);
+    hctx.beginPath();
+    hctx.moveTo(24, 24);
+    hctx.lineTo(S - 24, S - 24);
+    hctx.stroke();
+
+    ctx.fillStyle = 'rgba(20,16,12,0.55)';
+    ctx.font = 'bold 28px monospace';
+    ctx.fillText('FRAGILE', 56, 86);
+
+    const norm = buildNormalFromHeight(h, 3.0);
+    const ao = buildAoFromHeight(h, 0.7);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(norm, false),
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      aoMap: this.wrapTex(ao, false),
+      aoMapIntensity: 0.65,
+      roughness: 0.85,
+      metalness: 0.04,
+    });
+  }
+
+  private buildGlassMaterial(): THREE.MeshPhysicalMaterial {
+    return new THREE.MeshPhysicalMaterial({
+      color: 0x99d9ea,
+      transparent: true,
+      opacity: 0.34,
+      roughness: 0.06,
+      metalness: 0.22,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+  }
+
+  private buildConduitMaterial(): THREE.MeshStandardMaterial {
+    const [c, ctx] = makeCanvas(256);
+    const [h, hctx] = makeCanvas(256);
+    ctx.fillStyle = '#201b14';
+    ctx.fillRect(0, 0, 256, 256);
+    hctx.fillStyle = '#808080';
+    hctx.fillRect(0, 0, 256, 256);
+    for (const y of [48, 168]) {
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(0, y, 256, 32);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(0, y + 10, 256, 12);
+      hctx.fillStyle = '#404040';
+      hctx.fillRect(0, y, 256, 32);
+    }
+    const norm = buildNormalFromHeight(h, 2.2);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(norm, false),
+      emissive: new THREE.Color('#d97706'),
+      emissiveIntensity: 0.85,
+      roughness: 0.3,
+      metalness: 0.72,
+    });
+  }
+
+  private buildBrickMaterial(): THREE.MeshStandardMaterial {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    const [h, hctx] = makeCanvas(S);
+    const r = seededRand(808);
+    ctx.fillStyle = '#2a2625';
+    ctx.fillRect(0, 0, S, S);
+    hctx.fillStyle = '#252525';
+    hctx.fillRect(0, 0, S, S);
+    for (let row = 0; row < 16; row++) {
+      const offset = (row % 2) * 32;
+      for (let col = -1; col < 9; col++) {
+        const v = 76 + Math.floor(r() * 38);
+        ctx.fillStyle = `rgb(${v + 18},${v - 2},${v - 12})`;
+        ctx.fillRect(col * 64 + offset + 3, row * 32 + 3, 58, 26);
+        hctx.fillStyle = '#cfcfcf';
+        hctx.fillRect(col * 64 + offset + 4, row * 32 + 4, 56, 24);
+      }
+    }
+    const norm = buildNormalFromHeight(h, 3.4);
+    const ao = buildAoFromHeight(h, 0.88);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.wrapTex(c, true),
+      normalMap: this.wrapTex(norm, false),
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      aoMap: this.wrapTex(ao, false),
+      aoMapIntensity: 0.82,
+      roughness: 0.9,
+      metalness: 0.04,
+    });
   }
 
   public getFloorMaterial(surface: MaterialSurface, sizeX: number, sizeZ: number): THREE.MeshStandardMaterial {
-    const base = this.getSurfaceMaterial(surface).clone();
     const rx = Math.max(1, Math.round(sizeX / 7));
     const rz = Math.max(1, Math.round(sizeZ / 7));
+    const key = `${surface}_${rx}_${rz}`;
+    const cached = this.floorMatCache.get(key);
+    if (cached) return cached;
+
+    const base = this.getSurfaceMaterial(surface).clone();
     const cloneTex = (tex: THREE.Texture | null) => {
       if (!tex) return null;
       const t = tex.clone();
@@ -912,8 +1017,10 @@ export class TextureFactory {
     base.map = cloneTex(base.map);
     base.normalMap = cloneTex(base.normalMap);
     base.roughnessMap = cloneTex(base.roughnessMap);
+    base.aoMap = cloneTex(base.aoMap);
+    this.floorMatCache.set(key, base);
     this.materialsToDispose.push(base);
-    return base;
+    return this.trackSharedMaterial(base);
   }
 
   public getWaterNormalTexture(): THREE.CanvasTexture {
@@ -1051,7 +1158,7 @@ export class TextureFactory {
       clearcoatRoughness: 0.28,
     });
     this.camoCache.set(camoId, mat);
-    return mat;
+    return this.trackSharedMaterial(mat);
   }
 
   public getContactShadowMaterial(): THREE.MeshBasicMaterial {
@@ -1066,12 +1173,14 @@ export class TextureFactory {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     this.texturesToDispose.push(tex);
-    this.contactShadowMat = new THREE.MeshBasicMaterial({
-      map: tex,
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.65,
-    });
+    this.contactShadowMat = this.trackSharedMaterial(
+      new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.65,
+      })
+    );
     return this.contactShadowMat;
   }
 
@@ -1181,6 +1290,7 @@ export class TextureFactory {
       `,
     });
     this.materialsToDispose.push(mat);
+    this.trackSharedMaterial(mat);
 
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(235, 40, 24), mat);
     mesh.name = 'SkyDome';
@@ -1267,7 +1377,7 @@ export class TextureFactory {
       `,
     });
     this.materialsToDispose.push(mat);
-    return mat;
+    return this.trackSharedMaterial(mat);
   }
 
   /**
@@ -1370,9 +1480,7 @@ export class TextureFactory {
       roughness: 0.91,
       metalness: 0.04,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1424,9 +1532,7 @@ export class TextureFactory {
       clearcoat: finish === 'anodized' ? 0.22 : 0.08,
       clearcoatRoughness: 0.36,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1476,9 +1582,7 @@ export class TextureFactory {
       roughness: 0.62,
       metalness: 0.66,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1550,9 +1654,7 @@ export class TextureFactory {
       roughness: 0.22,
       metalness: 0.78,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1589,9 +1691,7 @@ export class TextureFactory {
       roughness: 0.48,
       metalness: 0.62,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1625,9 +1725,7 @@ export class TextureFactory {
       roughness: 0.45,
       metalness: 0.8,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1680,9 +1778,7 @@ export class TextureFactory {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1727,15 +1823,14 @@ export class TextureFactory {
       roughness: 0.88,
       metalness: 0.08,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
    * High-detail tactical Garmin/G-Shock LCD wrist watch face texture.
    */
   public getWatchDialTexture(): THREE.CanvasTexture {
+    if (this.watchDialTex) return this.watchDialTex;
     const [c, ctx] = makeCanvas(256);
     ctx.fillStyle = '#0c1211';
     ctx.fillRect(0, 0, 256, 256);
@@ -1767,6 +1862,7 @@ export class TextureFactory {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     this.texturesToDispose.push(tex);
+    this.watchDialTex = tex;
     return tex;
   }
 
@@ -1823,9 +1919,7 @@ export class TextureFactory {
       roughness: 0.62,
       metalness: 0.64,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1867,9 +1961,7 @@ export class TextureFactory {
       roughness: 0.9,
       metalness: 0.05,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1911,9 +2003,7 @@ export class TextureFactory {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
@@ -1981,7 +2071,7 @@ export class TextureFactory {
       `,
     });
     this.materialsToDispose.push(mat);
-    return mat;
+    return this.trackSharedMaterial(mat);
   }
 
   /**
@@ -2032,15 +2122,14 @@ export class TextureFactory {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    this.extraMatCache.set(key, mat);
-    this.materialsToDispose.push(mat);
-    return mat;
+    return this.registerExtraMaterial(key, mat);
   }
 
   /**
    * Multi-petal incandescent radial muzzle flash burst texture.
    */
   public getMuzzleFlashTexture(): THREE.CanvasTexture {
+    if (this.muzzleFlashTex) return this.muzzleFlashTex;
     const [c, ctx] = makeCanvas(128);
     ctx.clearRect(0, 0, 128, 128);
     const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 60);
@@ -2066,6 +2155,7 @@ export class TextureFactory {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     this.texturesToDispose.push(tex);
+    this.muzzleFlashTex = tex;
     return tex;
   }
 
@@ -2073,6 +2163,7 @@ export class TextureFactory {
    * Realistic cratered bullet-hole decal with dark center & spalled concrete halo.
    */
   public getBulletHoleTexture(): THREE.CanvasTexture {
+    if (this.bulletHoleTex) return this.bulletHoleTex;
     const [c, ctx] = makeCanvas(64);
     ctx.clearRect(0, 0, 64, 64);
     const halo = ctx.createRadialGradient(32, 32, 4, 32, 32, 28);
@@ -2087,6 +2178,7 @@ export class TextureFactory {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     this.texturesToDispose.push(tex);
+    this.bulletHoleTex = tex;
     return tex;
   }
 
@@ -2094,6 +2186,7 @@ export class TextureFactory {
    * Billowing organic smoke puff sprite texture.
    */
   public getSmokePuffTexture(): THREE.CanvasTexture {
+    if (this.smokePuffTex) return this.smokePuffTex;
     const [c, ctx] = makeCanvas(64);
     ctx.clearRect(0, 0, 64, 64);
     const r = seededRand(992);
@@ -2113,10 +2206,12 @@ export class TextureFactory {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     this.texturesToDispose.push(tex);
+    this.smokePuffTex = tex;
     return tex;
   }
 
   public getSoftParticleTexture(): THREE.CanvasTexture {
+    if (this.softParticleTex) return this.softParticleTex;
     const [c, ctx] = makeCanvas(32);
     const g = ctx.createRadialGradient(16, 16, 1, 16, 16, 15);
     g.addColorStop(0, 'rgba(255,255,255,0.95)');
@@ -2127,6 +2222,7 @@ export class TextureFactory {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     this.texturesToDispose.push(tex);
+    this.softParticleTex = tex;
     return tex;
   }
 
@@ -2175,20 +2271,270 @@ export class TextureFactory {
     return group;
   }
 
+  public getPolymerMaterial(): THREE.MeshStandardMaterial {
+    const key = 'wpn_shared_polymer';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshStandardMaterial({ color: 0x202429, roughness: 0.84, metalness: 0.08 })
+    );
+  }
+
+  public getRubberMaterial(): THREE.MeshStandardMaterial {
+    const key = 'wpn_shared_rubber';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.94, metalness: 0.04 })
+    );
+  }
+
+  public getBrassMaterial(): THREE.MeshStandardMaterial {
+    const key = 'wpn_shared_brass';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshStandardMaterial({ color: 0xc9a246, roughness: 0.24, metalness: 0.94 })
+    );
+  }
+
+  public getOpticLensMaterial(
+    kind: 'coated' | 'ruby',
+    forViewmodel: boolean
+  ): THREE.MeshPhysicalMaterial {
+    const key = `wpn_lens_${kind}_${forViewmodel ? 'vm' : 'wp'}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshPhysicalMaterial | undefined;
+    if (cached) return cached;
+    const mat =
+      kind === 'coated'
+        ? new THREE.MeshPhysicalMaterial({
+            color: 0x3b86aa,
+            transparent: true,
+            opacity: forViewmodel ? 0.16 : 0.38,
+            roughness: 0.03,
+            metalness: forViewmodel ? 0.1 : 0.32,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.02,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: 0xb8382c,
+            emissive: new THREE.Color(0x2e0b08),
+            emissiveIntensity: forViewmodel ? 0.05 : 0.22,
+            transparent: true,
+            opacity: forViewmodel ? 0.15 : 0.44,
+            roughness: 0.02,
+            metalness: forViewmodel ? 0.1 : 0.35,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.01,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+    return this.registerExtraMaterial(key, mat);
+  }
+
+  public getReticleMaterial(kind: 'red_dot' | 'holo'): THREE.MeshBasicMaterial {
+    const key = `wpn_reticle_${kind}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshBasicMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 128;
+    const [c, ctx] = makeCanvas(S);
+    ctx.clearRect(0, 0, S, S);
+    if (kind === 'red_dot') {
+      const g = ctx.createRadialGradient(64, 64, 1, 64, 64, 38);
+      g.addColorStop(0, 'rgba(255,245,240,1)');
+      g.addColorStop(0.24, 'rgba(255,58,42,0.96)');
+      g.addColorStop(0.55, 'rgba(255,40,30,0.34)');
+      g.addColorStop(1, 'rgba(255,30,20,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(64, 64, 38, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(255,56,40,0.96)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(64, 64, 38, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,62,48,0.96)';
+      for (const [x, y, w, h] of [
+        [61, 14, 6, 16],
+        [61, 98, 6, 16],
+        [14, 61, 16, 6],
+        [98, 61, 16, 6],
+      ]) {
+        ctx.fillRect(x, y, w, h);
+      }
+      ctx.beginPath();
+      ctx.arc(64, 64, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.texturesToDispose.push(tex);
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+  }
+
+  public getWeaponLightLensMaterial(): THREE.MeshStandardMaterial {
+    const key = 'wpn_light_lens';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshStandardMaterial({
+        color: 0xfff0cc,
+        emissive: new THREE.Color(0xffdfa0),
+        emissiveIntensity: 1.5,
+        roughness: 0.08,
+        metalness: 0.25,
+      })
+    );
+  }
+
+  public getWeaponLightConeMaterial(): THREE.MeshBasicMaterial {
+    const key = 'wpn_light_cone';
+    const cached = this.extraMatCache.get(key) as THREE.MeshBasicMaterial | undefined;
+    if (cached) return cached;
+
+    const S = 128;
+    const [c, ctx] = makeCanvas(S);
+    const g = ctx.createLinearGradient(0, 0, 0, S);
+    g.addColorStop(0, 'rgba(255,232,188,0.88)');
+    g.addColorStop(0.25, 'rgba(255,230,186,0.34)');
+    g.addColorStop(0.7, 'rgba(255,230,186,0.07)');
+    g.addColorStop(1, 'rgba(255,230,186,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.texturesToDispose.push(tex);
+
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshBasicMaterial({
+        color: 0xffe6ba,
+        map: tex,
+        transparent: true,
+        opacity: 0.14,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+  }
+
+  public getLaserMaterials(): {
+    dot: THREE.MeshBasicMaterial;
+    beam: THREE.MeshBasicMaterial;
+  } {
+    const dotKey = 'wpn_laser_dot';
+    const beamKey = 'wpn_laser_beam';
+    let dot = this.extraMatCache.get(dotKey) as THREE.MeshBasicMaterial | undefined;
+    let beam = this.extraMatCache.get(beamKey) as THREE.MeshBasicMaterial | undefined;
+    if (!dot) {
+      dot = this.registerExtraMaterial(
+        dotKey,
+        new THREE.MeshBasicMaterial({
+          color: 0x38ffad,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+    }
+    if (!beam) {
+      beam = this.registerExtraMaterial(
+        beamKey,
+        new THREE.MeshBasicMaterial({
+          color: 0x38e89e,
+          transparent: true,
+          opacity: 0.32,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+    }
+    return { dot, beam };
+  }
+
+  public getCuffMaterial(): THREE.MeshStandardMaterial {
+    const key = 'vm_shared_cuff';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshStandardMaterial({ color: 0x1b1e23, roughness: 0.72, metalness: 0.14 })
+    );
+  }
+
+  public getKnuckleMaterial(): THREE.MeshStandardMaterial {
+    const key = 'vm_shared_knuckle';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshStandardMaterial({ color: 0x1d1f23, roughness: 0.48, metalness: 0.35 })
+    );
+  }
+
+  public getWatchDialMaterial(): THREE.MeshStandardMaterial {
+    const key = 'vm_shared_watch_dial';
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshStandardMaterial({
+        color: 0xd8dedc,
+        map: this.getWatchDialTexture(),
+        emissive: new THREE.Color(0x162922),
+        emissiveIntensity: 0.22,
+        roughness: 0.14,
+        metalness: 0.25,
+      })
+    );
+  }
+
+  public getMuzzleSmokeMaterial(): THREE.MeshBasicMaterial {
+    const key = 'vm_muzzle_smoke';
+    const cached = this.extraMatCache.get(key) as THREE.MeshBasicMaterial | undefined;
+    if (cached) return cached;
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshBasicMaterial({
+        map: this.getSmokePuffTexture(),
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+  }
+
   public isSharedMaterial(mat: THREE.Material): boolean {
     if (mat.userData?.shared) return true;
-    if (mat === this.contactShadowMat) return true;
-    for (const m of this.materialCache.values()) if (m === mat) return true;
-    for (const m of this.camoCache.values()) if (m === mat) return true;
-    for (const m of this.fabricCache.values()) if (m === mat) return true;
-    for (const m of this.extraMatCache.values()) if (m === mat) return true;
-    for (const m of this.materialsToDispose) if (m === mat) return true;
-    return false;
+    return this.sharedMaterialSet.has(mat);
   }
 
   public dispose(): void {
     this.materialCache.forEach((m) => m.dispose());
     this.materialCache.clear();
+    this.floorMatCache.clear();
     this.camoCache.forEach((m) => m.dispose());
     this.camoCache.clear();
     this.fabricCache.forEach((m) => m.dispose());
@@ -2197,9 +2543,15 @@ export class TextureFactory {
     this.extraMatCache.clear();
     this.materialsToDispose.forEach((m) => m.dispose());
     this.materialsToDispose = [];
+    this.sharedMaterialSet.clear();
     this.contactShadowMat?.dispose();
     this.contactShadowMat = null;
     this.waterNormalTex = null;
+    this.watchDialTex = null;
+    this.muzzleFlashTex = null;
+    this.bulletHoleTex = null;
+    this.smokePuffTex = null;
+    this.softParticleTex = null;
     this.skyUniforms = null;
     this.waterUniforms = null;
     this.puddleUniforms = null;

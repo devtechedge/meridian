@@ -161,11 +161,14 @@ export interface AttachmentDef<T extends string = string> {
   magSizeFlat?: number;
   reloadMult?: number;
   hipSpreadMult?: number;
+  adsSpreadMult?: number;
+  bulletVelocityMult?: number;
   suppressed?: boolean;
   hasLaser?: boolean;
   opticZoomFov?: number;
   armorMultDelta?: number;
   penetrationDelta?: number;
+  wallbangMultDelta?: number;
 }
 
 export interface CamoDefinition {

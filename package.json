@@ -12,7 +12,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/game/core/Physics.test.ts src/game/core/KillcamBuffer.test.ts src/game/core/InputManager.test.ts src/game/core/ParticlePool.test.ts src/game/ai/BotController.test.ts src/game/data/weapons.test.ts src/game/data/maps.test.ts src/game/storage/Persistence.test.ts src/game/rendering/Disposal.test.ts src/game/modes/Modes.test.ts src/game/combat/WeaponSystem.test.ts",
+    "test": "tsx --test src/game/core/Physics.test.ts src/game/core/KillcamBuffer.test.ts src/game/core/InputManager.test.ts src/game/core/ParticlePool.test.ts src/game/ai/BotController.test.ts src/game/data/weapons.test.ts src/game/data/maps.test.ts src/game/storage/Persistence.test.ts src/game/rendering/Disposal.test.ts src/game/rendering/MeshBuilders.test.ts src/game/modes/Modes.test.ts src/game/combat/WeaponSystem.test.ts",
     "clean": "next clean"
   },
   "dependencies": {

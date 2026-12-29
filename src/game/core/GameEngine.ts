@@ -3025,12 +3025,31 @@ export class GameEngine {
 
       if (this.viewmodelFlashTimer > 0) {
         this.viewmodelFlashTimer -= dt;
+        const flashScale = 0.78 + Math.random() * 0.5;
         this.viewmodel.muzzleFlash.visible = true;
         this.viewmodel.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
-        this.viewmodel.muzzleLight.intensity = 6;
+        this.viewmodel.muzzleFlash.scale.setScalar(flashScale);
+        this.viewmodel.muzzleLight.intensity = 5.5 + Math.random() * 3.0;
+        const smoke = this.viewmodel.muzzleSmoke;
+        smoke.visible = true;
+        smoke.rotation.z = Math.random() * Math.PI * 2;
+        smoke.scale.setScalar(0.85 + Math.random() * 0.35);
+        smoke.position.copy(this.viewmodel.muzzleFlash.position);
+        const sMat = smoke.material as THREE.MeshBasicMaterial;
+        sMat.opacity = 0.36;
       } else {
         this.viewmodel.muzzleFlash.visible = false;
         this.viewmodel.muzzleLight.intensity = 0;
+        const smoke = this.viewmodel.muzzleSmoke;
+        if (smoke.visible) {
+          const sMat = smoke.material as THREE.MeshBasicMaterial;
+          sMat.opacity = Math.max(0, sMat.opacity - dt * 1.4);
+          smoke.scale.addScalar(dt * 1.6);
+          smoke.position.y += dt * 0.25;
+          if (sMat.opacity <= 0.01) {
+            smoke.visible = false;
+          }
+        }
       }
     }
 

@@ -405,6 +405,7 @@ export const OPTIC_ATTACHMENTS: Record<OpticId, AttachmentDef<OpticId>> = {
     adsTimeDeltaMs: 10,
     opticZoomFov: 50,
     recoilDelta: 3,
+    adsSpreadMult: 0.96,
   },
   holo: {
     id: 'holo',
@@ -414,6 +415,7 @@ export const OPTIC_ATTACHMENTS: Record<OpticId, AttachmentDef<OpticId>> = {
     adsTimeDeltaMs: 18,
     opticZoomFov: 44,
     recoilDelta: 5,
+    adsSpreadMult: 0.93,
   },
   acog: {
     id: 'acog',
@@ -424,6 +426,7 @@ export const OPTIC_ATTACHMENTS: Record<OpticId, AttachmentDef<OpticId>> = {
     opticZoomFov: 30,
     rangeMult: 1.1,
     recoilDelta: 7,
+    adsSpreadMult: 0.86,
   },
   sniper_var: {
     id: 'sniper_var',
@@ -433,6 +436,7 @@ export const OPTIC_ATTACHMENTS: Record<OpticId, AttachmentDef<OpticId>> = {
     adsTimeDeltaMs: 55,
     opticZoomFov: 16,
     rangeMult: 1.2,
+    adsSpreadMult: 0.72,
   },
 };
 
@@ -450,8 +454,10 @@ export const MUZZLE_ATTACHMENTS: Record<MuzzleId, AttachmentDef<MuzzleId>> = {
     summary: 'Hides radar signature + quiet report',
     suppressed: true,
     rangeMult: 0.92,
+    bulletVelocityMult: 0.91,
     recoilDelta: 6,
     adsTimeDeltaMs: 16,
+    adsSpreadMult: 0.97,
     mobilityDelta: -3,
   },
   compensator: {
@@ -462,6 +468,7 @@ export const MUZZLE_ATTACHMENTS: Record<MuzzleId, AttachmentDef<MuzzleId>> = {
     recoilDelta: 14,
     adsTimeDeltaMs: 12,
     hipSpreadMult: 1.05,
+    adsSpreadMult: 0.92,
   },
   muzzle_brake: {
     id: 'muzzle_brake',
@@ -470,8 +477,10 @@ export const MUZZLE_ATTACHMENTS: Record<MuzzleId, AttachmentDef<MuzzleId>> = {
     summary: 'Tighter shots + slight range boost',
     recoilDelta: 10,
     rangeMult: 1.08,
+    bulletVelocityMult: 1.04,
     damageMult: 1.04,
     adsTimeDeltaMs: 10,
+    adsSpreadMult: 0.9,
   },
 };
 
@@ -482,9 +491,12 @@ export const BARREL_ATTACHMENTS: Record<BarrelId, AttachmentDef<BarrelId>> = {
     slot: 'barrel',
     summary: 'Faster ADS & sprint mobility',
     rangeMult: 0.85,
+    bulletVelocityMult: 0.88,
     adsTimeDeltaMs: -32,
+    adsSpreadMult: 1.14,
     mobilityDelta: 10,
     recoilDelta: -5,
+    penetrationDelta: -0.06,
   },
   standard: {
     id: 'standard',
@@ -498,10 +510,14 @@ export const BARREL_ATTACHMENTS: Record<BarrelId, AttachmentDef<BarrelId>> = {
     slot: 'barrel',
     summary: '+24% range & tighter recoil',
     rangeMult: 1.24,
+    bulletVelocityMult: 1.14,
     damageMult: 1.06,
     recoilDelta: 9,
     adsTimeDeltaMs: 36,
+    adsSpreadMult: 0.84,
     mobilityDelta: -8,
+    penetrationDelta: 0.08,
+    wallbangMultDelta: 0.06,
   },
 };
 
@@ -518,6 +534,7 @@ export const UNDERBARREL_ATTACHMENTS: Record<UnderbarrelId, AttachmentDef<Underb
     slot: 'underbarrel',
     summary: 'Faster ADS & balanced control',
     adsTimeDeltaMs: -22,
+    adsSpreadMult: 0.95,
     recoilDelta: 6,
     mobilityDelta: 3,
   },
@@ -527,6 +544,7 @@ export const UNDERBARREL_ATTACHMENTS: Record<UnderbarrelId, AttachmentDef<Underb
     slot: 'underbarrel',
     summary: 'Heavy recoil damping',
     recoilDelta: 15,
+    adsSpreadMult: 0.88,
     adsTimeDeltaMs: 12,
     mobilityDelta: -4,
   },
@@ -537,6 +555,7 @@ export const UNDERBARREL_ATTACHMENTS: Record<UnderbarrelId, AttachmentDef<Underb
     summary: 'Visible laser beam + tight hipfire',
     hasLaser: true,
     hipSpreadMult: 0.65,
+    adsSpreadMult: 0.94,
     adsTimeDeltaMs: -14,
   },
 };
@@ -571,8 +590,11 @@ export const MAGAZINE_ATTACHMENTS: Record<MagazineId, AttachmentDef<MagazineId>>
     slot: 'magazine',
     summary: '+12% damage, wallbang & velocity',
     damageMult: 1.12,
+    bulletVelocityMult: 1.18,
     armorMultDelta: 0.25,
     penetrationDelta: 0.2,
+    wallbangMultDelta: 0.12,
+    adsSpreadMult: 1.06,
     magSizeMult: 0.85,
     recoilDelta: -6,
   },
@@ -794,11 +816,14 @@ export function computeWeaponStats(
   let magSize = base.magSize;
   let reloadTimeSec = base.reloadTimeSec;
   let hipSpread = base.hipSpread;
+  let adsSpread = base.adsSpread;
+  let bulletVelocity = base.bulletVelocity;
   let suppressed = base.suppressed;
   let hasLaser = base.hasLaser;
   const opticZoomFov = optic.opticZoomFov ?? base.opticZoomFov;
   let armorMultiplier = base.armorMultiplier;
   let penetrationPower = base.penetrationPower;
+  let wallbangMultiplier = base.wallbangMultiplier;
 
   for (const m of mods) {
     if (m.damageMult) damage *= m.damageMult;
@@ -811,10 +836,13 @@ export function computeWeaponStats(
     if (m.magSizeFlat) magSize += m.magSizeFlat;
     if (m.reloadMult) reloadTimeSec *= m.reloadMult;
     if (m.hipSpreadMult) hipSpread *= m.hipSpreadMult;
+    if (m.adsSpreadMult) adsSpread *= m.adsSpreadMult;
+    if (m.bulletVelocityMult) bulletVelocity *= m.bulletVelocityMult;
     if (m.suppressed) suppressed = true;
     if (m.hasLaser) hasLaser = true;
     if (m.armorMultDelta) armorMultiplier += m.armorMultDelta;
     if (m.penetrationDelta) penetrationPower += m.penetrationDelta;
+    if (m.wallbangMultDelta) wallbangMultiplier += m.wallbangMultDelta;
   }
 
   if (hasFastHands) {
@@ -833,19 +861,34 @@ export function computeWeaponStats(
     mobility: Math.max(30, Math.min(100, Math.round(mobility))),
     magSize: clampedMag,
     reloadTimeSec: Math.max(0.85, Math.round(reloadTimeSec * 100) / 100),
-    hipSpread: Math.max(0.8, hipSpread),
-    adsSpread: base.adsSpread,
-    bulletVelocity: base.bulletVelocity * (attachments.magazine === 'hv_armor' ? 1.18 : 1),
+    hipSpread: Math.max(0.8, Math.round(hipSpread * 100) / 100),
+    adsSpread: Math.max(0.02, Math.round(adsSpread * 1000) / 1000),
+    bulletVelocity: Math.max(60, Math.round(bulletVelocity * 10) / 10),
     pellets: base.pellets,
     burstCount: base.burstCount,
     burstDelayMs: base.burstDelayMs,
     suppressed,
     hasLaser,
     opticZoomFov,
-    penetrationPower: Math.min(1.0, penetrationPower),
-    wallbangMultiplier: base.wallbangMultiplier,
-    armorMultiplier,
+    penetrationPower: Math.max(0, Math.min(1.0, Math.round(penetrationPower * 1000) / 1000)),
+    wallbangMultiplier: Math.max(0.1, Math.min(1.0, Math.round(wallbangMultiplier * 1000) / 1000)),
+    armorMultiplier: Math.max(0.5, Math.round(armorMultiplier * 1000) / 1000),
   };
+}
+
+export function getEffectiveRangeScale(def: WeaponDefinition, stats: WeaponStats): number {
+  if (def.baseStats.range <= 0) return 1;
+  return Math.max(0.25, stats.range / def.baseStats.range);
+}
+
+export function getEffectiveFalloffDistances(
+  def: WeaponDefinition,
+  stats: WeaponStats
+): { dropStart: number; dropEnd: number } {
+  const scale = getEffectiveRangeScale(def, stats);
+  const dropStart = Math.round(def.damageDropStart * scale * 10) / 10;
+  const dropEnd = Math.max(dropStart + 0.01, Math.round(def.damageDropEnd * scale * 10) / 10);
+  return { dropStart, dropEnd };
 }
 
 export function computeWeaponDamageAtDistance(
@@ -853,9 +896,10 @@ export function computeWeaponDamageAtDistance(
   stats: WeaponStats,
   distance: number
 ): number {
-  if (distance <= def.damageDropStart) return stats.damage;
-  if (distance >= def.damageDropEnd) return stats.damage * def.minDamageRatio;
-  const t = (distance - def.damageDropStart) / (def.damageDropEnd - def.damageDropStart);
+  const { dropStart, dropEnd } = getEffectiveFalloffDistances(def, stats);
+  if (distance <= dropStart) return stats.damage;
+  if (distance >= dropEnd) return stats.damage * def.minDamageRatio;
+  const t = (distance - dropStart) / (dropEnd - dropStart);
   return stats.damage * (1 - t * (1 - def.minDamageRatio));
 }
 

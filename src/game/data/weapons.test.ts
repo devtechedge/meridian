@@ -51,3 +51,58 @@ test('camo unlock thresholds and rank progression work deterministically', () =>
   assert.equal(computeRankFromXp(getXpForRank(5)), 5);
   assert.equal(computeRankFromXp(9999999), 55);
 });
+
+test('range attachments shift live damage falloff distances directly', () => {
+  const def = WEAPONS.ar41_vexor;
+  const extended = computeWeaponStats('ar41_vexor', {
+    optic: 'iron',
+    muzzle: 'standard',
+    barrel: 'extended',
+    underbarrel: 'none',
+    magazine: 'standard',
+  });
+  const suppressedCqb = computeWeaponStats('ar41_vexor', {
+    optic: 'iron',
+    muzzle: 'suppressor',
+    barrel: 'cqb',
+    underbarrel: 'none',
+    magazine: 'standard',
+  });
+  assert.ok(extended.range > suppressedCqb.range);
+  assert.ok(
+    computeWeaponDamageAtDistance(def, extended, 30) >
+      computeWeaponDamageAtDistance(def, suppressedCqb, 30)
+  );
+});
+
+test('attachments modify bulletVelocity, adsSpread, wallbangMultiplier, and clamp penetrationPower', () => {
+  const base = computeWeaponStats('ar41_vexor', {
+    optic: 'iron',
+    muzzle: 'standard',
+    barrel: 'standard',
+    underbarrel: 'none',
+    magazine: 'standard',
+  });
+  const heavy = computeWeaponStats('ar41_vexor', {
+    optic: 'acog',
+    muzzle: 'muzzle_brake',
+    barrel: 'extended',
+    underbarrel: 'vertical',
+    magazine: 'hv_armor',
+  });
+  const cqbSub = computeWeaponStats('smg7_whisper', {
+    optic: 'iron',
+    muzzle: 'suppressor',
+    barrel: 'cqb',
+    underbarrel: 'none',
+    magazine: 'standard',
+  });
+
+  assert.ok(heavy.bulletVelocity > base.bulletVelocity);
+  assert.ok(heavy.adsSpread <= base.adsSpread);
+  assert.ok(heavy.adsSpread >= 0.02);
+  assert.ok(heavy.wallbangMultiplier > base.wallbangMultiplier);
+  assert.ok(cqbSub.penetrationPower >= 0 && cqbSub.penetrationPower <= 1);
+  assert.ok(cqbSub.wallbangMultiplier >= 0.1 && cqbSub.wallbangMultiplier <= 1.0);
+});
+

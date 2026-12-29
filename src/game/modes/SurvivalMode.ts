@@ -1,5 +1,11 @@
-import { FactionId, InfectedType, ObjectiveStateHUD } from '../types';
-import { ModeController, ModeKillEvent, ModeScoreSnapshot } from './ModeController';
+import { InfectedType, ObjectiveStateHUD } from '../types';
+import {
+  ModeController,
+  ModeKillEvent,
+  ModeScoreSnapshot,
+  ModeTickActor,
+  ModeVictoryResult,
+} from './ModeController';
 
 export interface InfectedAttackProfile {
   type: InfectedType;
@@ -86,12 +92,18 @@ export class SurvivalMode implements ModeController {
   }
 
   public spendCredits(cost: number): boolean {
+    if (!Number.isFinite(cost) || cost <= 0) return false;
     if (this.credits < cost) return false;
     this.credits -= cost;
     return true;
   }
 
-  public step(): ModeScoreSnapshot {
+  public step(_dt = 0, actors: readonly ModeTickActor[] = []): ModeScoreSnapshot {
+    void _dt;
+    const playerActor = actors.find((a) => a.isPlayer);
+    if (playerActor) {
+      this.playerAlive = playerActor.alive;
+    }
     return {
       scoreHelio: this.kills,
       scoreBrine: this.wave,
@@ -106,10 +118,12 @@ export class SurvivalMode implements ModeController {
   public onKill(event: ModeKillEvent): void {
     if (!event.killerIsPlayer) return;
     this.kills++;
-    this.credits += event.isHeadshot ? 130 : 90;
+    const baseReward = getInfectedProfile(event.infectedType ?? 'runner', this.wave).creditReward;
+    const reward = event.isHeadshot ? Math.round(baseReward * 1.3) : baseReward;
+    this.credits += reward;
   }
 
-  public checkVictory(): { ended: boolean; winner: FactionId | null } {
+  public checkVictory(): ModeVictoryResult {
     if (!this.playerAlive) return { ended: true, winner: 'brine' };
     return { ended: false, winner: null };
   }

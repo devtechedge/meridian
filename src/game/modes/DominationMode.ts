@@ -1,5 +1,10 @@
 import { FactionId, ObjectiveStateHUD } from '../types';
-import { ModeController, ModeScoreSnapshot, ModeTickActor } from './ModeController';
+import {
+  ModeController,
+  ModeScoreSnapshot,
+  ModeTickActor,
+  ModeVictoryResult,
+} from './ModeController';
 
 export interface FlagZoneDef {
   id: 'A' | 'B' | 'C';
@@ -65,20 +70,39 @@ export class DominationMode implements ModeController {
       } else if (helioCount > 0) {
         f.progress = Math.min(1, f.progress + dt * 0.22 * helioCount);
         if (f.progress >= 1) f.owner = 'helio';
+        else if (f.owner === 'brine' && f.progress >= 0) f.owner = 'neutral';
+        else if (f.owner === 'contested') f.owner = 'neutral';
       } else if (brineCount > 0) {
         f.progress = Math.max(-1, f.progress - dt * 0.22 * brineCount);
         if (f.progress <= -1) f.owner = 'brine';
-      } else if (f.owner === 'contested') {
-        f.owner = f.progress >= 1 ? 'helio' : f.progress <= -1 ? 'brine' : 'neutral';
+        else if (f.owner === 'helio' && f.progress <= 0) f.owner = 'neutral';
+        else if (f.owner === 'contested') f.owner = 'neutral';
+      } else {
+        if (f.owner === 'contested') {
+          f.owner = f.progress >= 1 ? 'helio' : f.progress <= -1 ? 'brine' : 'neutral';
+        }
+        // Decay abandoned partial progress toward the current owner or neutral
+        const decay = dt * 0.1;
+        if (f.owner === 'helio' && f.progress < 1) {
+          f.progress = Math.min(1, f.progress + decay);
+        } else if (f.owner === 'brine' && f.progress > -1) {
+          f.progress = Math.max(-1, f.progress - decay);
+        } else if (f.owner === 'neutral' && f.progress !== 0) {
+          if (Math.abs(f.progress) <= decay) f.progress = 0;
+          else f.progress -= Math.sign(f.progress) * decay;
+        }
       }
     }
 
     this.scoreAccum += dt;
-    if (this.scoreAccum >= 2.0) {
+    while (this.scoreAccum >= 2.0) {
       this.scoreAccum -= 2.0;
       for (const f of this.flags) {
-        if (f.owner === 'helio') this.scoreHelio++;
-        else if (f.owner === 'brine') this.scoreBrine++;
+        if (f.owner === 'helio') {
+          this.scoreHelio = Math.min(this.targetScore, this.scoreHelio + 1);
+        } else if (f.owner === 'brine') {
+          this.scoreBrine = Math.min(this.targetScore, this.scoreBrine + 1);
+        }
       }
     }
 
@@ -95,13 +119,17 @@ export class DominationMode implements ModeController {
     // Domination scores exclusively via controlled flags.
   }
 
-  public checkVictory(): { ended: boolean; winner: FactionId | null } {
+  public checkVictory(): ModeVictoryResult {
+    if (this.scoreHelio >= this.targetScore && this.scoreBrine >= this.targetScore) {
+      return { ended: true, winner: 'draw' };
+    }
     if (this.scoreHelio >= this.targetScore) return { ended: true, winner: 'helio' };
     if (this.scoreBrine >= this.targetScore) return { ended: true, winner: 'brine' };
     if (this.timeRemainingSec <= 0) {
+      if (this.scoreHelio === this.scoreBrine) return { ended: true, winner: 'draw' };
       return {
         ended: true,
-        winner: this.scoreHelio >= this.scoreBrine ? 'helio' : 'brine',
+        winner: this.scoreHelio > this.scoreBrine ? 'helio' : 'brine',
       };
     }
     return { ended: false, winner: null };

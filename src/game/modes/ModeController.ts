@@ -1,4 +1,4 @@
-import { FactionId, GameMode, ObjectiveStateHUD } from '../types';
+import { FactionId, GameMode, InfectedType, ObjectiveStateHUD } from '../types';
 
 export interface ModeScoreSnapshot {
   scoreHelio: number;
@@ -24,6 +24,12 @@ export interface ModeKillEvent {
   victimFaction: FactionId;
   killerIsPlayer: boolean;
   isHeadshot: boolean;
+  infectedType?: InfectedType;
+}
+
+export interface ModeVictoryResult {
+  ended: boolean;
+  winner: FactionId | 'draw' | null;
 }
 
 export interface ModeController {
@@ -33,6 +39,6 @@ export interface ModeController {
   reset(): void;
   step(dt: number, actors: readonly ModeTickActor[]): ModeScoreSnapshot;
   onKill(event: ModeKillEvent): void;
-  checkVictory(): { ended: boolean; winner: FactionId | null };
+  checkVictory(): ModeVictoryResult;
   getObjectives(): ObjectiveStateHUD[];
 }

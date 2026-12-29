@@ -92,8 +92,8 @@ export function GunsmithModal({
     );
     const toPoints = (arr: typeof curve) =>
       arr
-        .map((p, idx) => {
-          const x = (idx / Math.max(1, arr.length - 1)) * 220;
+        .map((p) => {
+          const x = (p.distanceM / 80) * 220;
           const y = 42 - (p.damage / maxDmg) * 34;
           return `${x.toFixed(1)},${y.toFixed(1)}`;
         })
@@ -323,7 +323,7 @@ export function GunsmithModal({
               <div className="grid grid-cols-3 gap-2 font-mono-num text-[11px]">
                 <div>
                   <div className="text-[10px] text-slate-400 uppercase">DPS</div>
-                  <div className="text-white font-semibold">
+                  <div className="text-white font-semibold" title={`Sustained (incl. reload): ${cmp.sustainedDps}`}>
                     {cmp.dps}{' '}
                     {dpsDelta !== 0 && (
                       <span className={dpsDelta > 0 ? 'text-cyan-300' : 'text-red-400'}>
@@ -336,7 +336,7 @@ export function GunsmithModal({
                 <div>
                   <div className="text-[10px] text-slate-400 uppercase">TTK 100</div>
                   <div className="text-white font-semibold">
-                    {cmp.ttkMs}ms{' '}
+                    {cmp.ttkLabel}{' '}
                     {ttkDelta !== 0 && (
                       <span className={ttkDelta < 0 ? 'text-cyan-300' : 'text-red-400'}>
                         ({ttkDelta > 0 ? '+' : ''}

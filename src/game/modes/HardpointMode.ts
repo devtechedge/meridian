@@ -1,5 +1,10 @@
 import { FactionId, ObjectiveStateHUD } from '../types';
-import { ModeController, ModeScoreSnapshot, ModeTickActor } from './ModeController';
+import {
+  ModeController,
+  ModeScoreSnapshot,
+  ModeTickActor,
+  ModeVictoryResult,
+} from './ModeController';
 
 export interface HardpointZoneDef {
   id: string;
@@ -44,7 +49,6 @@ export class HardpointMode implements ModeController {
   }
 
   public step(dt: number, actors: readonly ModeTickActor[]): ModeScoreSnapshot {
-    this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
     this.rotateTimer -= dt;
     if (this.rotateTimer <= 0 && this.zones.length > 0) {
       this.activeIndex = (this.activeIndex + 1) % this.zones.length;
@@ -68,12 +72,22 @@ export class HardpointMode implements ModeController {
       else if (brineCount > 0) this.owner = 'brine';
       else this.owner = 'neutral';
 
-      this.scoreAccum += dt;
-      if (this.scoreAccum >= 1.0) {
-        this.scoreAccum -= 1.0;
-        if (this.owner === 'helio') this.scoreHelio++;
-        else if (this.owner === 'brine') this.scoreBrine++;
+      // Competitive Hardpoint rule: pause match clock while zone is occupied or contested
+      if (this.owner === 'neutral') {
+        this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
       }
+
+      this.scoreAccum += dt;
+      while (this.scoreAccum >= 1.0) {
+        this.scoreAccum -= 1.0;
+        if (this.owner === 'helio') {
+          this.scoreHelio = Math.min(this.targetScore, this.scoreHelio + 1);
+        } else if (this.owner === 'brine') {
+          this.scoreBrine = Math.min(this.targetScore, this.scoreBrine + 1);
+        }
+      }
+    } else {
+      this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
     }
 
     return {
@@ -89,13 +103,14 @@ export class HardpointMode implements ModeController {
     // Hardpoint scores via active zone control.
   }
 
-  public checkVictory(): { ended: boolean; winner: FactionId | null } {
+  public checkVictory(): ModeVictoryResult {
     if (this.scoreHelio >= this.targetScore) return { ended: true, winner: 'helio' };
     if (this.scoreBrine >= this.targetScore) return { ended: true, winner: 'brine' };
     if (this.timeRemainingSec <= 0) {
+      if (this.scoreHelio === this.scoreBrine) return { ended: true, winner: 'draw' };
       return {
         ended: true,
-        winner: this.scoreHelio >= this.scoreBrine ? 'helio' : 'brine',
+        winner: this.scoreHelio > this.scoreBrine ? 'helio' : 'brine',
       };
     }
     return { ended: false, winner: null };
