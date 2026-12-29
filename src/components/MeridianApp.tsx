@@ -243,6 +243,12 @@ export function MeridianApp() {
     engineRef.current?.updateSettings(next);
   }, []);
 
+  const handleResetAllSettings = useCallback(() => {
+    const defaults = createDefaultProfile().settings;
+    handleUpdateSettings(defaults);
+    showToast('All settings restored to defaults.');
+  }, [handleUpdateSettings, showToast]);
+
   const handleUpdateCallsign = useCallback((callsign: string) => {
     setProfile((prev) => {
       const updated = { ...prev, callsign };
@@ -327,6 +333,7 @@ export function MeridianApp() {
           showTelemetry={profile.settings.showTelemetry}
           crosshair={profile.settings.crosshair}
           hudScale={profile.settings.hudScale}
+          keybinds={profile.settings.keybinds}
           onTriggerStreak={(id: ScorestreakId) => engineRef.current?.triggerScorestreak(id)}
           onToggleCamera={() => engineRef.current?.toggleCameraMode()}
           onResumePointerLock={() => engineRef.current?.requestPointerLockSafe()}
@@ -336,7 +343,11 @@ export function MeridianApp() {
 
       {/* Killcam Replay Banner */}
       {screen === 'playing' && hud?.killcam?.active && (
-        <KillcamBar killcam={hud.killcam} onSkip={() => engineRef.current?.skipKillcam()} />
+        <KillcamBar
+          killcam={hud.killcam}
+          keybinds={profile.settings.keybinds}
+          onSkip={() => engineRef.current?.skipKillcam()}
+        />
       )}
 
       {/* Scoreboard (Tab Hold) */}
@@ -353,6 +364,31 @@ export function MeridianApp() {
       {/* Pause Overlay */}
       <PauseOverlay
         visible={screen === 'paused' && paused}
+        keybinds={profile.settings.keybinds}
+        matchContext={
+          hud
+            ? {
+                mapName:
+                  hud.mapId === 'range'
+                    ? 'FIRING RANGE'
+                    : (MAP_LIST.find((m) => m.id === hud.mapId)?.name ?? hud.mapId.toUpperCase()),
+                mode: hud.mode,
+                scoreLabel:
+                  hud.mode === 'SURVIVAL'
+                    ? `WAVE ${hud.wave}`
+                    : hud.mode === 'RANGE'
+                      ? undefined
+                      : `${hud.scoreHelio} — ${hud.scoreBrine}`,
+                timeLabel:
+                  hud.mode === 'RANGE' || hud.mode === 'SURVIVAL'
+                    ? undefined
+                    : `${Math.max(0, Math.floor(hud.timeRemainingSec / 60))}:${String(
+                        Math.max(0, Math.floor(hud.timeRemainingSec % 60))
+                      ).padStart(2, '0')}`,
+              }
+            : undefined
+        }
+        onHoverCue={() => engineRef.current?.playUiCue('hover')}
         onResume={() => engineRef.current?.resumeFromOverlay()}
         onRestart={() => handleDeploy()}
         onOpenSettings={() => openModal('settings')}
@@ -385,6 +421,7 @@ export function MeridianApp() {
         visible={screen === 'settings'}
         settings={profile.settings}
         onChange={handleUpdateSettings}
+        onResetAllSettings={handleResetAllSettings}
         onClose={closeModal}
       />
 
@@ -392,6 +429,7 @@ export function MeridianApp() {
       {screen === 'summary' && summary && (
         <MatchSummary
           summary={summary}
+          onHoverCue={() => engineRef.current?.playUiCue('hover')}
           onRematch={() => handleDeploy()}
           onNextMap={handleNextMap}
           onReturnMenu={handleReturnMenu}

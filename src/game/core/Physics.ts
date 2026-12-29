@@ -8,6 +8,29 @@ export interface RayHitResult {
   exitDistance: number;
 }
 
+export interface FloorPitBounds {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  y: number;
+}
+
+const _floorAABB: AABB = {
+  id: 'floor',
+  minX: -999,
+  maxX: 999,
+  minY: -1,
+  maxY: 0,
+  minZ: -999,
+  maxZ: 999,
+  material: 'concrete',
+  penetrable: false,
+  active: true,
+};
+
+const _scratchDir: Vec3 = { x: 0, y: 0, z: 0 };
+
 export function boxDefToAABB(b: BoxGeometryDef): AABB {
   return {
     id: b.id,
@@ -66,6 +89,56 @@ export function computeRampHeight(box: AABB, x: number, z: number): number | nul
   return box.minY + t * (box.maxY - box.minY);
 }
 
+/**
+ * Checks whether a cylinder at `pos` with `radius` has vertical clearance for `targetHeight`.
+ */
+export function canStand(
+  pos: Vec3,
+  radius: number,
+  targetHeight: number,
+  colliders: AABB[]
+): boolean {
+  const topY = pos.y + targetHeight;
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    if (!b.active || b.isRamp) continue;
+    if (pos.x + radius <= b.minX || pos.x - radius >= b.maxX) continue;
+    if (pos.z + radius <= b.minZ || pos.z - radius >= b.maxZ) continue;
+    if (b.minY < topY - 0.02 && b.maxY > pos.y + 0.15) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Samples the highest walkable surface beneath `(x, y, z)` including ramps, platforms, and sunken pits.
+ */
+export function sampleFloorHeight(
+  x: number,
+  z: number,
+  y: number,
+  colliders: AABB[],
+  pit?: FloorPitBounds
+): number {
+  let floorY =
+    pit && Math.abs(x - pit.x) <= pit.w * 0.5 && Math.abs(z - pit.z) <= pit.d * 0.5
+      ? pit.y
+      : 0;
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    if (!b.active) continue;
+    if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
+    if (b.isRamp) {
+      const rh = computeRampHeight(b, x, z);
+      if (rh !== null && rh <= y + 0.9 && rh > floorY) floorY = rh;
+    } else if (b.maxY <= y + 0.65 && b.maxY > floorY) {
+      floorY = b.maxY;
+    }
+  }
+  return floorY;
+}
+
 export interface PlayerMoveResult {
   x: number;
   y: number;
@@ -86,26 +159,37 @@ export function resolvePlayerPhysics(
   height: number,
   dt: number,
   colliders: AABB[],
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+  pit?: FloorPitBounds
 ): PlayerMoveResult {
+  const safeDt = Math.min(0.05, Math.max(0, dt));
   let x = pos.x;
   let y = pos.y;
   let z = pos.z;
-  let nextVy = vy - 23.0 * dt;
+  // Clamp vertical speed to terminal velocity to eliminate tunneling on frame hitches
+  let nextVy = Math.max(-52, vy - 23.0 * safeDt);
   const stepHeight = 0.52;
   let canMantle = false;
   let mantleTargetY = y;
+  let pendingStepY = y;
 
-  // Separate X and Z resolution for crisp wall sliding
-  const tryMoveAxis = (axis: 'x' | 'z', delta: number) => {
-    if (Math.abs(delta) < 1e-6) return;
-    if (axis === 'x') x += delta;
-    else z += delta;
+  const hasStepHeadroom = (testX: number, testZ: number, targetY: number): boolean => {
+    const topY = targetY + height;
+    for (let j = 0; j < colliders.length; j++) {
+      const c = colliders[j];
+      if (!c.active || c.isRamp) continue;
+      if (testX + radius <= c.minX || testX - radius >= c.maxX) continue;
+      if (testZ + radius <= c.minZ || testZ - radius >= c.maxZ) continue;
+      if (c.minY < topY - 0.02 && c.maxY > targetY + 0.1) return false;
+    }
+    return true;
+  };
 
+  // Horizontal resolution using minimum penetration axis to prevent diagonal corner snapping
+  const resolveHorizontal = () => {
     for (let i = 0; i < colliders.length; i++) {
       const b = colliders[i];
-      if (!b.active) continue;
-      if (b.isRamp) continue;
+      if (!b.active || b.isRamp) continue;
       if (b.minY >= y + height || b.maxY <= y + 0.05) continue;
 
       const closestX = Math.max(b.minX, Math.min(x, b.maxX));
@@ -115,44 +199,69 @@ export function resolvePlayerPhysics(
       const distSq = diffX * diffX + diffZ * diffZ;
 
       if (distSq < radius * radius) {
-        // Step up low curbs automatically
-        if (b.maxY - y <= stepHeight) {
-          y = b.maxY;
+        // Step up low curbs automatically only when ceiling headroom allows
+        if (b.maxY - y <= stepHeight && b.maxY > pendingStepY && hasStepHeadroom(x, z, b.maxY)) {
+          pendingStepY = b.maxY;
           continue;
         }
-        // Check waist-high mantle opportunity
+        // Waist-high mantle opportunity
         if (b.mantleable && b.maxY - y <= 1.45 && b.maxY - y > stepHeight) {
           canMantle = true;
           mantleTargetY = Math.max(mantleTargetY, b.maxY);
         }
-        if (axis === 'x') {
-          if (x < (b.minX + b.maxX) * 0.5) x = b.minX - radius;
-          else x = b.maxX + radius;
+
+        const dist = Math.sqrt(distSq);
+        if (dist > 1e-6) {
+          const push = radius - dist;
+          x += (diffX / dist) * push;
+          z += (diffZ / dist) * push;
         } else {
-          if (z < (b.minZ + b.maxZ) * 0.5) z = b.minZ - radius;
+          // Center is inside box: push out along shallowest axis
+          const penLeft = Math.abs(x - b.minX);
+          const penRight = Math.abs(b.maxX - x);
+          const penBack = Math.abs(z - b.minZ);
+          const penFront = Math.abs(b.maxZ - z);
+          const minPen = Math.min(penLeft, penRight, penBack, penFront);
+          if (minPen === penLeft) x = b.minX - radius;
+          else if (minPen === penRight) x = b.maxX + radius;
+          else if (minPen === penBack) z = b.minZ - radius;
           else z = b.maxZ + radius;
         }
       }
     }
   };
 
-  tryMoveAxis('x', dx);
-  tryMoveAxis('z', dz);
+  x += dx;
+  resolveHorizontal();
+  z += dz;
+  resolveHorizontal();
+
+  // Commit step-up after both axes resolve so Y isn't prematurely mutated
+  if (pendingStepY > y) {
+    y = pendingStepY;
+  }
 
   // Clamp to map bounds
   x = Math.max(bounds.minX + radius, Math.min(bounds.maxX - radius, x));
   z = Math.max(bounds.minZ + radius, Math.min(bounds.maxZ - radius, z));
 
-  // Vertical integration + ground/ramp/platform checks
-  let nextY = y + nextVy * dt;
-  let floorY = 0;
+  // Base floor supports sunken areas (e.g., Drydock water pit at y = -0.18)
+  let floorY =
+    pit && Math.abs(x - pit.x) <= pit.w * 0.5 && Math.abs(z - pit.z) <= pit.d * 0.5
+      ? pit.y
+      : 0;
   let groundMaterial: AABB['material'] = 'concrete';
+
+  // Vertical integration with unified radius and ceiling clamp
+  const prevTop = y + height;
+  let nextY = y + nextVy * safeDt;
+  const minFootY = Math.min(y, nextY);
 
   for (let i = 0; i < colliders.length; i++) {
     const b = colliders[i];
     if (!b.active) continue;
-    if (x + radius * 0.6 < b.minX || x - radius * 0.6 > b.maxX) continue;
-    if (z + radius * 0.6 < b.minZ || z - radius * 0.6 > b.maxZ) continue;
+    if (x + radius < b.minX || x - radius > b.maxX) continue;
+    if (z + radius < b.minZ || z - radius > b.maxZ) continue;
 
     if (b.isRamp) {
       const rh = computeRampHeight(b, x, z);
@@ -163,14 +272,14 @@ export function resolvePlayerPhysics(
       continue;
     }
 
-    // Platform beneath feet
-    if (b.maxY <= y + stepHeight + 0.15 && b.maxY >= floorY) {
+    // Platform beneath feet (swept tolerance prevents tunneling through thin decks)
+    if (b.maxY <= y + stepHeight + 0.15 && b.maxY >= floorY && b.maxY >= minFootY - 0.5) {
       floorY = b.maxY;
       groundMaterial = b.material;
     }
 
     // Ceiling bump
-    if (nextVy > 0 && b.minY >= y + height - 0.15 && b.minY <= nextY + height) {
+    if (nextVy > 0 && b.minY >= prevTop - 0.15 && b.minY <= nextY + height) {
       nextY = b.minY - height;
       nextVy = 0;
     }
@@ -195,8 +304,161 @@ export function resolvePlayerPhysics(
   };
 }
 
+function writeHitResult(
+  out: RayHitResult | undefined,
+  distance: number,
+  exitDistance: number,
+  px: number,
+  py: number,
+  pz: number,
+  nx: number,
+  ny: number,
+  nz: number,
+  aabb: AABB
+): RayHitResult {
+  if (out) {
+    out.distance = distance;
+    out.exitDistance = exitDistance;
+    out.point.x = px;
+    out.point.y = py;
+    out.point.z = pz;
+    out.normal.x = nx;
+    out.normal.y = ny;
+    out.normal.z = nz;
+    out.aabb = aabb;
+    return out;
+  }
+  return {
+    distance,
+    exitDistance,
+    point: { x: px, y: py, z: pz },
+    normal: { x: nx, y: ny, z: nz },
+    aabb,
+  };
+}
+
 /**
- * Fast slab-method ray vs AABB intersection. Returns entry/exit distances & hit normal.
+ * Exact ray vs wedge-ramp intersection so bullets, LOS, and TPP camera spring-arms pass cleanly
+ * through the open airspace above sloped ramps while hitting the slope plane, base, and back face.
+ */
+function rayIntersectRamp(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  box: AABB,
+  maxDist: number,
+  out?: RayHitResult
+): RayHitResult | null {
+  if (!box.rampDir) return null;
+  const w = Math.max(0.001, box.maxX - box.minX);
+  const h = Math.max(0.001, box.maxY - box.minY);
+  const d = Math.max(0.001, box.maxZ - box.minZ);
+
+  let bestT = maxDist;
+  let exitT = 0;
+  let found = false;
+  let bnx = 0;
+  let bny = 1;
+  let bnz = 0;
+
+  const eps = 1e-4;
+  const testCandidate = (t: number, nx: number, ny: number, nz: number) => {
+    if (t < 0 || t > maxDist) return;
+    const px = ox + dx * t;
+    const py = oy + dy * t;
+    const pz = oz + dz * t;
+    if (
+      px < box.minX - eps ||
+      px > box.maxX + eps ||
+      pz < box.minZ - eps ||
+      pz > box.maxZ + eps ||
+      py < box.minY - eps ||
+      py > box.maxY + eps
+    ) {
+      return;
+    }
+    const rh = computeRampHeight(box, Math.max(box.minX, Math.min(box.maxX, px)), Math.max(box.minZ, Math.min(box.maxZ, pz)));
+    if (rh === null || py > rh + 0.025) return;
+    if (t > exitT) exitT = t;
+    if (t < bestT) {
+      bestT = t;
+      bnx = nx;
+      bny = ny;
+      bnz = nz;
+      found = true;
+    }
+  };
+
+  // 1. Sloped top plane: y = minY + slope
+  let denom = dy;
+  let num = box.minY - oy;
+  let snx = 0;
+  let sny = 1;
+  let snz = 0;
+  if (box.rampDir === 'nz') {
+    const slope = h / d;
+    denom = dy + slope * dz;
+    num = box.minY + slope * (box.maxZ - oz) - oy;
+    snz = slope;
+  } else if (box.rampDir === 'pz') {
+    const slope = h / d;
+    denom = dy - slope * dz;
+    num = box.minY + slope * (oz - box.minZ) - oy;
+    snz = -slope;
+  } else if (box.rampDir === 'px') {
+    const slope = h / w;
+    denom = dy - slope * dx;
+    num = box.minY + slope * (ox - box.minX) - oy;
+    snx = -slope;
+  } else {
+    const slope = h / w;
+    denom = dy + slope * dx;
+    num = box.minY + slope * (box.maxX - ox) - oy;
+    snx = slope;
+  }
+  const nLen = Math.hypot(snx, sny, snz);
+  snx /= nLen;
+  sny /= nLen;
+  snz /= nLen;
+  if (Math.abs(denom) > 1e-7) {
+    testCandidate(num / denom, snx, sny, snz);
+  }
+
+  // 2. Bottom base plane y = minY
+  if (Math.abs(dy) > 1e-7) testCandidate((box.minY - oy) / dy, 0, -1, 0);
+
+  // 3. Vertical back wall and side triangular walls
+  if (Math.abs(dz) > 1e-7) {
+    testCandidate((box.minZ - oz) / dz, 0, 0, -1);
+    testCandidate((box.maxZ - oz) / dz, 0, 0, 1);
+  }
+  if (Math.abs(dx) > 1e-7) {
+    testCandidate((box.minX - ox) / dx, -1, 0, 0);
+    testCandidate((box.maxX - ox) / dx, 1, 0, 0);
+  }
+
+  if (!found) return null;
+  if (exitT < bestT) exitT = bestT;
+  return writeHitResult(
+    out,
+    bestT,
+    exitT,
+    ox + dx * bestT,
+    oy + dy * bestT,
+    oz + dz * bestT,
+    bnx,
+    bny,
+    bnz,
+    box
+  );
+}
+
+/**
+ * Fast slab-method ray vs AABB (with exact wedge handling for ramps and outward normals when
+ * originating inside a solid). Supports optional scratch output to avoid hot-path allocations.
  */
 export function rayIntersectAABB(
   ox: number,
@@ -206,9 +468,14 @@ export function rayIntersectAABB(
   dy: number,
   dz: number,
   box: AABB,
-  maxDist: number
+  maxDist: number,
+  out?: RayHitResult
 ): RayHitResult | null {
-  let tmin = 0;
+  if (box.isRamp && box.rampDir) {
+    return rayIntersectRamp(ox, oy, oz, dx, dy, dz, box, maxDist, out);
+  }
+
+  let tmin = -Infinity;
   let tmax = maxDist;
   let nx = 0;
   let ny = 0;
@@ -286,58 +553,84 @@ export function rayIntersectAABB(
     if (tmin > tmax) return null;
   }
 
-  if (tmin < 0 || tmin > maxDist) return null;
+  if (tmax < 0 || tmin > maxDist) return null;
 
-  return {
-    distance: tmin,
-    exitDistance: tmax,
-    point: {
-      x: ox + dx * tmin,
-      y: oy + dy * tmin,
-      z: oz + dz * tmin,
-    },
-    normal: { x: nx, y: ny, z: nz },
-    aabb: box,
-  };
+  // Ray originates inside box: clamp distance to 0 and compute outward normal to closest face
+  if (tmin < 0) {
+    tmin = 0;
+    const dMinX = Math.abs(ox - box.minX);
+    const dMaxX = Math.abs(box.maxX - ox);
+    const dMinY = Math.abs(oy - box.minY);
+    const dMaxY = Math.abs(box.maxY - oy);
+    const dMinZ = Math.abs(oz - box.minZ);
+    const dMaxZ = Math.abs(box.maxZ - oz);
+    const closestFace = Math.min(dMinX, dMaxX, dMinY, dMaxY, dMinZ, dMaxZ);
+    nx = 0;
+    ny = 0;
+    nz = 0;
+    if (closestFace === dMinX) nx = -1;
+    else if (closestFace === dMaxX) nx = 1;
+    else if (closestFace === dMinY) ny = -1;
+    else if (closestFace === dMaxY) ny = 1;
+    else if (closestFace === dMinZ) nz = -1;
+    else nz = 1;
+  }
+
+  return writeHitResult(
+    out,
+    tmin,
+    tmax,
+    ox + dx * tmin,
+    oy + dy * tmin,
+    oz + dz * tmin,
+    nx,
+    ny,
+    nz,
+    box
+  );
 }
+
+const _candidateHit: RayHitResult = {
+  distance: 0,
+  exitDistance: 0,
+  point: { x: 0, y: 0, z: 0 },
+  normal: { x: 0, y: 0, z: 0 },
+  aabb: _floorAABB,
+};
 
 export function raycastWorld(
   origin: Vec3,
   dir: Vec3,
   maxDist: number,
   colliders: AABB[],
-  ignoreGlass = false
+  ignoreGlass = false,
+  out?: RayHitResult
 ): RayHitResult | null {
-  let closest: RayHitResult | null = null;
+  let hasHit = false;
   let bestDist = maxDist;
+  let bestExit = maxDist;
+  let bpx = 0;
+  let bpy = 0;
+  let bpz = 0;
+  let bnx = 0;
+  let bny = 1;
+  let bnz = 0;
+  let bestAABB: AABB = _floorAABB;
 
-  // Floor plane y = 0
+  // Floor plane y = 0 (shared singleton AABB, zero allocation)
   if (dir.y < -1e-6 && origin.y > 0) {
     const tFloor = -origin.y / dir.y;
     if (tFloor > 0 && tFloor < bestDist) {
+      hasHit = true;
       bestDist = tFloor;
-      closest = {
-        distance: tFloor,
-        exitDistance: tFloor,
-        point: {
-          x: origin.x + dir.x * tFloor,
-          y: 0,
-          z: origin.z + dir.z * tFloor,
-        },
-        normal: { x: 0, y: 1, z: 0 },
-        aabb: {
-          id: 'floor',
-          minX: -999,
-          maxX: 999,
-          minY: -1,
-          maxY: 0,
-          minZ: -999,
-          maxZ: 999,
-          material: 'concrete',
-          penetrable: false,
-          active: true,
-        },
-      };
+      bestExit = tFloor;
+      bpx = origin.x + dir.x * tFloor;
+      bpy = 0;
+      bpz = origin.z + dir.z * tFloor;
+      bnx = 0;
+      bny = 1;
+      bnz = 0;
+      bestAABB = _floorAABB;
     }
   }
 
@@ -345,15 +638,42 @@ export function raycastWorld(
     const b = colliders[i];
     if (!b.active) continue;
     if (ignoreGlass && b.material === 'glass') continue;
-    const hit = rayIntersectAABB(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, b, bestDist);
+    const hit = rayIntersectAABB(
+      origin.x,
+      origin.y,
+      origin.z,
+      dir.x,
+      dir.y,
+      dir.z,
+      b,
+      bestDist,
+      _candidateHit
+    );
     if (hit && hit.distance < bestDist) {
+      hasHit = true;
       bestDist = hit.distance;
-      closest = hit;
+      bestExit = hit.exitDistance;
+      bpx = hit.point.x;
+      bpy = hit.point.y;
+      bpz = hit.point.z;
+      bnx = hit.normal.x;
+      bny = hit.normal.y;
+      bnz = hit.normal.z;
+      bestAABB = b;
     }
   }
 
-  return closest;
+  if (!hasHit) return null;
+  return writeHitResult(out, bestDist, bestExit, bpx, bpy, bpz, bnx, bny, bnz, bestAABB);
 }
+
+const _losScratchHit: RayHitResult = {
+  distance: 0,
+  exitDistance: 0,
+  point: { x: 0, y: 0, z: 0 },
+  normal: { x: 0, y: 0, z: 0 },
+  aabb: _floorAABB,
+};
 
 export function hasLineOfSight(a: Vec3, b: Vec3, colliders: AABB[]): boolean {
   const dx = b.x - a.x;
@@ -361,8 +681,10 @@ export function hasLineOfSight(a: Vec3, b: Vec3, colliders: AABB[]): boolean {
   const dz = b.z - a.z;
   const dist = Math.hypot(dx, dy, dz);
   if (dist < 0.05) return true;
-  const dir = { x: dx / dist, y: dy / dist, z: dz / dist };
-  const hit = raycastWorld(a, dir, dist - 0.15, colliders, true);
+  _scratchDir.x = dx / dist;
+  _scratchDir.y = dy / dist;
+  _scratchDir.z = dz / dist;
+  const hit = raycastWorld(a, _scratchDir, dist - 0.15, colliders, true, _losScratchHit);
   return hit === null;
 }
 
@@ -397,23 +719,44 @@ export function getHitZoneMultiplier(
 }
 
 /**
- * Anti-spawn-trap scorer: prefers spawn points far from alive enemies.
+ * Anti-spawn-trap scorer: prefers spawn points far from alive enemies, elevated/separated
+ * vertically, and occluded from enemy sightlines when colliders are provided.
  */
-export function chooseBestSpawn(candidates: Vec3[], enemyPositions: Vec3[]): Vec3 {
+export function chooseBestSpawn(
+  candidates: Vec3[],
+  enemyPositions: Vec3[],
+  colliders?: AABB[]
+): Vec3 {
   if (candidates.length === 0) return { x: 0, y: 0, z: 0 };
   if (enemyPositions.length === 0) {
     return candidates[Math.floor(Math.random() * candidates.length)];
   }
   let best = candidates[0];
   let bestScore = -Infinity;
+  const spEye: Vec3 = { x: 0, y: 0, z: 0 };
+  const epEye: Vec3 = { x: 0, y: 0, z: 0 };
 
   for (const sp of candidates) {
     let minDist = Infinity;
+    let exposedCount = 0;
+    spEye.x = sp.x;
+    spEye.y = sp.y + 1.5;
+    spEye.z = sp.z;
+
     for (const ep of enemyPositions) {
-      const d = Math.hypot(sp.x - ep.x, sp.z - ep.z);
+      const d = Math.hypot(sp.x - ep.x, (sp.y - ep.y) * 1.4, sp.z - ep.z);
       if (d < minDist) minDist = d;
+      if (colliders && d < 55) {
+        epEye.x = ep.x;
+        epEye.y = ep.y + 1.5;
+        epEye.z = ep.z;
+        if (hasLineOfSight(spEye, epEye, colliders)) {
+          exposedCount++;
+        }
+      }
     }
-    const score = minDist + Math.random() * 4.5;
+    const losPenalty = exposedCount * 40;
+    const score = minDist - losPenalty + Math.random() * 3.5;
     if (score > bestScore) {
       bestScore = score;
       best = sp;

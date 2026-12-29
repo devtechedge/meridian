@@ -1,38 +1,78 @@
 'use client';
 
+import { useEffect } from 'react';
 import { MAPS } from '../game/data/maps';
 import { getXpForRank } from '../game/data/weapons';
 import { MatchSummaryData } from '../game/types';
 
 interface MatchSummaryProps {
   summary: MatchSummaryData;
+  onHoverCue?: () => void;
   onRematch: () => void;
   onNextMap: () => void;
   onReturnMenu: () => void;
 }
 
-export function MatchSummary({ summary, onRematch, onNextMap, onReturnMenu }: MatchSummaryProps) {
+export function MatchSummary({
+  summary,
+  onHoverCue,
+  onRematch,
+  onNextMap,
+  onReturnMenu,
+}: MatchSummaryProps) {
   const rankBase = getXpForRank(summary.newRank);
   const nextRankXp = getXpForRank(Math.min(55, summary.newRank + 1));
-  const xpPct =
-    nextRankXp > rankBase
-      ? Math.min(100, ((summary.newXp - rankBase) / (nextRankXp - rankBase)) * 100)
+  const isMaxRank = summary.newRank >= 55;
+  const xpPct = isMaxRank
+    ? 100
+    : nextRankXp > rankBase
+      ? Math.max(0, Math.min(100, ((summary.newXp - rankBase) / (nextRankXp - rankBase)) * 100))
       : 100;
 
+  const isDraw = summary.mode !== 'SURVIVAL' && summary.scoreHelio === summary.scoreBrine;
+  const headline = isDraw ? 'Draw' : summary.victory ? 'Victory' : 'Defeat';
+  const headlineColor = isDraw
+    ? 'text-cyan-300'
+    : summary.victory
+      ? 'text-amber-400'
+      : 'text-red-400';
+
+  const mapName = MAPS[summary.mapId]?.name ?? summary.mapId.replace(/_/g, ' ').toUpperCase();
+  const kd =
+    summary.playerDeaths > 0
+      ? (summary.playerKills / summary.playerDeaths).toFixed(2)
+      : summary.playerKills.toFixed(2);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && !e.repeat) {
+        onRematch();
+      } else if (e.key === 'Escape') {
+        onReturnMenu();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onRematch, onReturnMenu]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="summary-dialog-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-4"
+    >
       <div className="w-[min(860px,95vw)] bg-[#0A0E14] border border-white/15 p-7 clip-tac flex flex-col gap-6 max-h-[92vh] overflow-y-auto tac-scroll">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between border-b border-white/12 pb-4 gap-3">
           <div>
             <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase">
-              {MAPS[summary.mapId].name} · {summary.mode}
+              {mapName} · {summary.mode}
             </div>
             <h2
-              className={`font-display text-5xl font-bold tracking-wider uppercase leading-none mt-1 ${
-                summary.victory ? 'text-amber-400' : 'text-red-400'
-              }`}
+              id="summary-dialog-title"
+              className={`font-display text-5xl font-bold tracking-wider uppercase leading-none mt-1 ${headlineColor}`}
             >
-              {summary.victory ? 'Victory' : 'Defeat'}
+              {headline}
             </h2>
           </div>
 
@@ -53,7 +93,7 @@ export function MatchSummary({ summary, onRematch, onNextMap, onReturnMenu }: Ma
         </div>
 
         {/* Metrics strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="bg-slate-900/70 border border-white/10 p-3">
             <div className="text-[10px] font-mono-num text-slate-400 uppercase">Eliminations</div>
             <div className="font-display text-3xl font-bold text-white font-mono-num">
@@ -67,12 +107,18 @@ export function MatchSummary({ summary, onRematch, onNextMap, onReturnMenu }: Ma
             </div>
           </div>
           <div className="bg-slate-900/70 border border-white/10 p-3">
+            <div className="text-[10px] font-mono-num text-slate-400 uppercase">K/D</div>
+            <div className="font-display text-3xl font-bold text-amber-300 font-mono-num">
+              {kd}
+            </div>
+          </div>
+          <div className="bg-slate-900/70 border border-white/10 p-3">
             <div className="text-[10px] font-mono-num text-slate-400 uppercase">Headshots</div>
             <div className="font-display text-3xl font-bold text-cyan-300 font-mono-num">
               {summary.playerHeadshots}
             </div>
           </div>
-          <div className="bg-slate-900/70 border border-white/10 p-3">
+          <div className="bg-slate-900/70 border border-white/10 p-3 col-span-2 sm:col-span-1">
             <div className="text-[10px] font-mono-num text-slate-400 uppercase">Match MVP</div>
             <div className="font-display text-xl font-bold text-amber-400 truncate mt-1">
               {summary.mvpName}
@@ -85,19 +131,25 @@ export function MatchSummary({ summary, onRematch, onNextMap, onReturnMenu }: Ma
 
         {/* XP Progress */}
         <div className="bg-slate-900/55 border border-white/10 p-4 flex flex-col gap-2">
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-3">
             <span className="font-display text-xl font-bold text-white uppercase">
-              Rank {summary.newRank}
+              {isMaxRank ? 'MAX RANK 55' : `Rank ${summary.newRank}`}
               {summary.newRank > summary.previousRank && (
                 <span className="ml-2 text-amber-400 text-sm">RANK UP</span>
               )}
             </span>
-            <span className="font-mono-num text-sm text-cyan-300 font-semibold">
-              +{summary.xpEarned} XP
-            </span>
+            <div className="flex items-center gap-3 font-mono-num text-sm">
+              <span className="text-slate-400 text-xs">
+                {isMaxRank ? `${summary.newXp.toLocaleString()} XP` : `${summary.newXp.toLocaleString()} / ${nextRankXp.toLocaleString()} XP`}
+              </span>
+              <span className="text-cyan-300 font-semibold">+{summary.xpEarned} XP</span>
+            </div>
           </div>
           <div className="h-2 bg-slate-800 overflow-hidden">
-            <div className="h-full bg-amber-400" style={{ width: `${xpPct}%` }} />
+            <div
+              className="h-full bg-amber-400 transition-all duration-500 ease-out"
+              style={{ width: `${xpPct}%` }}
+            />
           </div>
         </div>
 
@@ -118,6 +170,7 @@ export function MatchSummary({ summary, onRematch, onNextMap, onReturnMenu }: Ma
           <button
             type="button"
             data-start="true"
+            onMouseEnter={onHoverCue}
             onClick={onRematch}
             className="flex-1 min-w-[160px] py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-display text-xl font-bold tracking-wider uppercase cursor-pointer clip-tac-sm"
           >
@@ -125,6 +178,7 @@ export function MatchSummary({ summary, onRematch, onNextMap, onReturnMenu }: Ma
           </button>
           <button
             type="button"
+            onMouseEnter={onHoverCue}
             onClick={onNextMap}
             className="flex-1 min-w-[160px] py-3 bg-slate-800 hover:bg-slate-700 text-white border border-white/15 font-display text-xl font-bold tracking-wider uppercase cursor-pointer"
           >
@@ -132,6 +186,7 @@ export function MatchSummary({ summary, onRematch, onNextMap, onReturnMenu }: Ma
           </button>
           <button
             type="button"
+            onMouseEnter={onHoverCue}
             onClick={onReturnMenu}
             className="px-6 py-3 bg-transparent hover:bg-white/5 text-slate-300 border border-white/15 font-display text-xl font-bold tracking-wider uppercase cursor-pointer"
           >

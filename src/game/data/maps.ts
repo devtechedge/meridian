@@ -2,10 +2,16 @@ import { MapDefinition, MapId, NavNode } from '../types';
 
 function linkNodes(nodes: NavNode[], pairs: Array<[string, string]>): NavNode[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  const strict = process.env.NODE_ENV !== 'production';
   for (const [a, b] of pairs) {
     const na = byId.get(a);
     const nb = byId.get(b);
-    if (!na || !nb) continue;
+    if (!na || !nb) {
+      if (strict) {
+        throw new Error(`linkNodes: unknown nav node id (${!na ? a : b})`);
+      }
+      continue;
+    }
     if (!na.neighbors.includes(b)) na.neighbors.push(b);
     if (!nb.neighbors.includes(a)) nb.neighbors.push(a);
   }
@@ -28,16 +34,19 @@ const drydockNodes = linkNodes(
 
     // Left lane (West)
     { id: 'l1', x: -24, y: 0, z: 22, neighbors: [], tag: 'lane_left' },
-    { id: 'l2', x: -24, y: 0, z: 8, neighbors: [], tag: 'lane_left', isCover: true },
+    { id: 'l2', x: -20.5, y: 0, z: 8, neighbors: [], tag: 'lane_left', isCover: true },
     { id: 'l3', x: -22, y: 0, z: 0, neighbors: [], tag: 'lane_left' },
     { id: 'l4', x: -24, y: 0, z: -10, neighbors: [], tag: 'lane_left', isCover: true },
     { id: 'l5', x: -24, y: 0, z: -22, neighbors: [], tag: 'lane_left' },
+    { id: 'ramp_ws_base', x: -24, y: 0, z: 16.5, neighbors: [], tag: 'lane_left' },
+    { id: 'cat_ws', x: -24, y: 3.25, z: 4, neighbors: [], tag: 'lane_left', isHighGround: true },
+    { id: 'cat_wn', x: -24, y: 3.25, z: -4, neighbors: [], tag: 'lane_left', isHighGround: true },
 
     // Mid lane (Central Drydock)
     { id: 'm1', x: 0, y: 0, z: 21, neighbors: [], tag: 'objective' },
     { id: 'm2', x: -7, y: 0, z: 12, neighbors: [], tag: 'lane_mid', isCover: true },
     { id: 'm3', x: 7, y: 0, z: 12, neighbors: [], tag: 'lane_mid', isCover: true },
-    { id: 'm4', x: 0, y: 0, z: 0, neighbors: [], tag: 'objective' },
+    { id: 'm4', x: 0, y: 0.28, z: 0, neighbors: [], tag: 'objective' },
     { id: 'm5', x: -7, y: 0, z: -12, neighbors: [], tag: 'lane_mid', isCover: true },
     { id: 'm6', x: 7, y: 0, z: -12, neighbors: [], tag: 'lane_mid', isCover: true },
     { id: 'm7', x: 0, y: 0, z: -21, neighbors: [], tag: 'objective' },
@@ -46,8 +55,11 @@ const drydockNodes = linkNodes(
     { id: 'r1', x: 24, y: 0, z: 22, neighbors: [], tag: 'lane_right' },
     { id: 'r2', x: 24, y: 0, z: 8, neighbors: [], tag: 'lane_right', isCover: true },
     { id: 'r3', x: 22, y: 0, z: 0, neighbors: [], tag: 'lane_right' },
-    { id: 'r4', x: 24, y: 0, z: -10, neighbors: [], tag: 'lane_right', isCover: true },
+    { id: 'r4', x: 20.5, y: 0, z: -10, neighbors: [], tag: 'lane_right', isCover: true },
     { id: 'r5', x: 24, y: 0, z: -22, neighbors: [], tag: 'lane_right' },
+    { id: 'ramp_en_base', x: 24, y: 0, z: -16.5, neighbors: [], tag: 'lane_right' },
+    { id: 'cat_en', x: 24, y: 3.25, z: -4, neighbors: [], tag: 'lane_right', isHighGround: true },
+    { id: 'cat_es', x: 24, y: 3.25, z: 4, neighbors: [], tag: 'lane_right', isHighGround: true },
 
     // Cross connectors
     { id: 'c_sw', x: -15, y: 0, z: 17, neighbors: [] },
@@ -61,7 +73,9 @@ const drydockNodes = linkNodes(
     ['s_a1', 's_a2'], ['s_a2', 's_a3'], ['s_a1', 'l1'], ['s_a1', 'm1'], ['s_a2', 'm1'], ['s_a3', 'm1'], ['s_a3', 'r1'],
     ['s_b1', 's_b2'], ['s_b2', 's_b3'], ['s_b1', 'l5'], ['s_b1', 'm7'], ['s_b2', 'm7'], ['s_b3', 'm7'], ['s_b3', 'r5'],
     ['l1', 'l2'], ['l2', 'l3'], ['l3', 'l4'], ['l4', 'l5'],
+    ['l1', 'ramp_ws_base'], ['ramp_ws_base', 'cat_ws'], ['cat_ws', 'cat_wn'],
     ['r1', 'r2'], ['r2', 'r3'], ['r3', 'r4'], ['r4', 'r5'],
+    ['r5', 'ramp_en_base'], ['ramp_en_base', 'cat_en'], ['cat_en', 'cat_es'],
     ['m1', 'm2'], ['m1', 'm3'], ['m2', 'm3'], ['m2', 'm4'], ['m3', 'm4'],
     ['m4', 'm5'], ['m4', 'm6'], ['m5', 'm6'], ['m5', 'm7'], ['m6', 'm7'],
     ['l1', 'c_sw'], ['c_sw', 'm2'], ['r1', 'c_se'], ['c_se', 'm3'],
@@ -143,11 +157,11 @@ const DRYDOCK_09: MapDefinition = {
     { id: 'crane_e2', x: 31, y: 0, z: 18, w: 1.8, h: 17, d: 1.8, material: 'caution' },
     { id: 'crane_ebeam', x: 24, y: 15.8, z: 0, w: 16, h: 1.4, d: 38, material: 'metal', castShadow: false },
 
-    // Elevated sniper catwalk platforms + ramps
+    // Elevated sniper catwalk platforms + flush ramps
     { id: 'cat_w', x: -24, y: 2.9, z: 0, w: 4.5, h: 0.35, d: 14, material: 'metal' },
-    { id: 'ramp_ws', x: -24, y: 0, z: 11, w: 3.4, h: 2.9, d: 8, material: 'metal', isRamp: true, rampDir: 'nz' },
+    { id: 'ramp_ws', x: -24, y: 0, z: 11, w: 3.4, h: 3.25, d: 8, material: 'metal', isRamp: true, rampDir: 'nz' },
     { id: 'cat_e', x: 24, y: 2.9, z: 0, w: 4.5, h: 0.35, d: 14, material: 'metal' },
-    { id: 'ramp_en', x: 24, y: 0, z: -11, w: 3.4, h: 2.9, d: 8, material: 'metal', isRamp: true, rampDir: 'pz' },
+    { id: 'ramp_en', x: 24, y: 0, z: -11, w: 3.4, h: 3.25, d: 8, material: 'metal', isRamp: true, rampDir: 'pz' },
 
     // Central raised bridge pad
     { id: 'center_deck', x: 0, y: 0, z: 0, w: 6.5, h: 0.28, d: 4.2, material: 'tile' },
@@ -188,7 +202,7 @@ const DRYDOCK_09: MapDefinition = {
     { id: 'hp1', label: 'CENTER DOCK', x: 0, y: 0.28, z: 0, radius: 4.6 },
     { id: 'hp2', label: 'WEST GANTRY', x: -24, y: 0, z: 20, radius: 4.6 },
     { id: 'hp3', label: 'NORTH APRON', x: 0, y: 0, z: -22, radius: 4.6 },
-    { id: 'hp4', label: 'EAST LANE', x: 24, y: 0, z: 16, radius: 4.6 },
+    { id: 'hp4', label: 'EAST LANE', x: 24, y: 0, z: 20, radius: 4.6 },
     { id: 'hp5', label: 'SOUTH APRON', x: 0, y: 0, z: 22, radius: 4.6 },
   ],
   wallBuys: [
@@ -237,10 +251,18 @@ const relayNodes = linkNodes(
     { id: 'e1', x: 22, y: 0, z: 20, neighbors: [], tag: 'lane_right' },
     { id: 'e2', x: 22, y: 0, z: 0, neighbors: [], tag: 'lane_right' },
     { id: 'e3', x: 22, y: 0, z: -20, neighbors: [], tag: 'lane_right' },
+    { id: 'rws_base', x: -27.5, y: 0, z: 22.5, neighbors: [], tag: 'lane_left' },
+    { id: 'bal_ws', x: -27.5, y: 3.55, z: 10, neighbors: [], tag: 'lane_left', isHighGround: true },
+    { id: 'bal_wm', x: -27.5, y: 3.55, z: 0, neighbors: [], tag: 'lane_left', isHighGround: true },
+    { id: 'bal_wn', x: -27.5, y: 3.55, z: -10, neighbors: [], tag: 'lane_left', isHighGround: true },
+    { id: 'ren_base', x: 27.5, y: 0, z: -22.5, neighbors: [], tag: 'lane_right' },
+    { id: 'bal_en', x: 27.5, y: 3.55, z: -10, neighbors: [], tag: 'lane_right', isHighGround: true },
+    { id: 'bal_em', x: 27.5, y: 3.55, z: 0, neighbors: [], tag: 'lane_right', isHighGround: true },
+    { id: 'bal_es', x: 27.5, y: 3.55, z: 10, neighbors: [], tag: 'lane_right', isHighGround: true },
     { id: 'm1', x: 0, y: 0, z: 18, neighbors: [], tag: 'objective' },
     { id: 'm2', x: -10, y: 0, z: 9, neighbors: [], tag: 'lane_mid' },
     { id: 'm3', x: 10, y: 0, z: 9, neighbors: [], tag: 'lane_mid' },
-    { id: 'mc', x: 0, y: 0, z: 0, neighbors: [], tag: 'objective' },
+    { id: 'mc', x: 0, y: 0, z: 5.2, neighbors: [], tag: 'objective' },
     { id: 'm4', x: -10, y: 0, z: -9, neighbors: [], tag: 'lane_mid' },
     { id: 'm5', x: 10, y: 0, z: -9, neighbors: [], tag: 'lane_mid' },
     { id: 'm6', x: 0, y: 0, z: -18, neighbors: [], tag: 'objective' },
@@ -249,6 +271,8 @@ const relayNodes = linkNodes(
     ['s_a1', 's_a2'], ['s_a2', 's_a3'], ['s_a1', 'w1'], ['s_a2', 'm1'], ['s_a3', 'e1'],
     ['s_b1', 's_b2'], ['s_b2', 's_b3'], ['s_b1', 'w3'], ['s_b2', 'm6'], ['s_b3', 'e3'],
     ['w1', 'w2'], ['w2', 'w3'], ['e1', 'e2'], ['e2', 'e3'],
+    ['w1', 'rws_base'], ['rws_base', 'bal_ws'], ['bal_ws', 'bal_wm'], ['bal_wm', 'bal_wn'],
+    ['e3', 'ren_base'], ['ren_base', 'bal_en'], ['bal_en', 'bal_em'], ['bal_em', 'bal_es'],
     ['m1', 'm2'], ['m1', 'm3'], ['m2', 'mc'], ['m3', 'mc'],
     ['mc', 'm4'], ['mc', 'm5'], ['m4', 'm6'], ['m5', 'm6'],
     ['w1', 'm2'], ['w2', 'mc'], ['w3', 'm4'],
@@ -292,11 +316,11 @@ const RELAY_SPIRE: MapDefinition = {
     { id: 'srv_ne', x: 15, y: 0, z: -13, w: 2.8, h: 3.4, d: 8.5, material: 'metal' },
     { id: 'srv_se', x: 15, y: 0, z: 13, w: 2.8, h: 3.4, d: 8.5, material: 'metal' },
 
-    // Cantilevered upper walkways on W and E
+    // Cantilevered upper walkways on W and E + flush ramps
     { id: 'bal_w', x: -27.5, y: 3.2, z: 0, w: 4.5, h: 0.35, d: 26, material: 'metal' },
-    { id: 'ramp_rws', x: -27.5, y: 0, z: 17, w: 3.6, h: 3.2, d: 8, material: 'metal', isRamp: true, rampDir: 'nz' },
+    { id: 'ramp_rws', x: -27.5, y: 0, z: 17, w: 3.6, h: 3.55, d: 8, material: 'metal', isRamp: true, rampDir: 'nz' },
     { id: 'bal_e', x: 27.5, y: 3.2, z: 0, w: 4.5, h: 0.35, d: 26, material: 'metal' },
-    { id: 'ramp_ren', x: 27.5, y: 0, z: -17, w: 3.6, h: 3.2, d: 8, material: 'metal', isRamp: true, rampDir: 'pz' },
+    { id: 'ramp_ren', x: 27.5, y: 0, z: -17, w: 3.6, h: 3.55, d: 8, material: 'metal', isRamp: true, rampDir: 'pz' },
 
     // Atrium low cover desks
     { id: 'desk_s', x: 0, y: 0, z: 14, w: 6.5, h: 1.15, d: 1.4, material: 'concrete', mantleable: true },
@@ -331,7 +355,7 @@ const RELAY_SPIRE: MapDefinition = {
   ],
   domFlags: [
     { id: 'A', x: 0, y: 0, z: 20, radius: 4.0 },
-    { id: 'B', x: 0, y: 0.4, z: 5.2, radius: 3.8 },
+    { id: 'B', x: 0, y: 0, z: 5.2, radius: 3.8 },
     { id: 'C', x: 0, y: 0, z: -20, radius: 4.0 },
   ],
   hardpoints: [
@@ -383,11 +407,11 @@ const ironNodes = linkNodes(
     { id: 'r2', x: 19, y: 0, z: 0, neighbors: [], tag: 'lane_right' },
     { id: 'r3', x: 19, y: 0, z: -17, neighbors: [], tag: 'lane_right' },
     { id: 'm1', x: 0, y: 0, z: 16, neighbors: [], tag: 'objective' },
-    { id: 'm2', x: -8, y: 0, z: 8, neighbors: [], tag: 'lane_mid' },
-    { id: 'm3', x: 8, y: 0, z: 8, neighbors: [], tag: 'lane_mid' },
-    { id: 'mc', x: 0, y: 0, z: 0, neighbors: [], tag: 'objective' },
-    { id: 'm4', x: -8, y: 0, z: -8, neighbors: [], tag: 'lane_mid' },
-    { id: 'm5', x: 8, y: 0, z: -8, neighbors: [], tag: 'lane_mid' },
+    { id: 'm2', x: -6, y: 0, z: 9.5, neighbors: [], tag: 'lane_mid' },
+    { id: 'm3', x: 6, y: 0, z: 9.5, neighbors: [], tag: 'lane_mid' },
+    { id: 'mc', x: 0, y: 0, z: 2.8, neighbors: [], tag: 'objective' },
+    { id: 'm4', x: -6, y: 0, z: -9.5, neighbors: [], tag: 'lane_mid' },
+    { id: 'm5', x: 6, y: 0, z: -9.5, neighbors: [], tag: 'lane_mid' },
     { id: 'm6', x: 0, y: 0, z: -16, neighbors: [], tag: 'objective' },
   ],
   [
@@ -470,11 +494,11 @@ const IRON_CROSSING: MapDefinition = {
   ],
   domFlags: [
     { id: 'A', x: 0, y: 0, z: 18, radius: 3.8 },
-    { id: 'B', x: 0, y: 0, z: 0, radius: 4.0 },
+    { id: 'B', x: 0, y: 0, z: 2.8, radius: 4.0 },
     { id: 'C', x: 0, y: 0, z: -18, radius: 3.8 },
   ],
   hardpoints: [
-    { id: 'ihp1', label: 'CROSSING MID', x: 0, y: 0, z: 0, radius: 4.2 },
+    { id: 'ihp1', label: 'CROSSING MID', x: 0, y: 0, z: 2.8, radius: 4.2 },
     { id: 'ihp2', label: 'WEST PLATFORM', x: -20, y: 0, z: 0, radius: 4.2 },
     { id: 'ihp3', label: 'NORTH TRACK', x: 0, y: 0, z: -18, radius: 4.2 },
     { id: 'ihp4', label: 'EAST PLATFORM', x: 20, y: 0, z: 0, radius: 4.2 },
@@ -501,17 +525,23 @@ const IRON_CROSSING: MapDefinition = {
   indoorZones: [{ minX: -28, maxX: 28, minZ: -35, maxZ: 35, maxY: 9 }],
 };
 
-export const MAPS: Record<MapId, MapDefinition> = {
-  drydock: DRYDOCK_09,
-  relay: RELAY_SPIRE,
-  iron_crossing: IRON_CROSSING,
+export type CombatMapDefinition = MapDefinition & { id: MapId };
+
+export const MAPS: Record<MapId, CombatMapDefinition> = {
+  drydock: DRYDOCK_09 as CombatMapDefinition,
+  relay: RELAY_SPIRE as CombatMapDefinition,
+  iron_crossing: IRON_CROSSING as CombatMapDefinition,
 };
 
-export const MAP_LIST: MapDefinition[] = [DRYDOCK_09, RELAY_SPIRE, IRON_CROSSING];
+export const MAP_LIST: CombatMapDefinition[] = [
+  MAPS.drydock,
+  MAPS.relay,
+  MAPS.iron_crossing,
+];
 
 // Dedicated Live Firing Range Map
 export const FIRING_RANGE_MAP: MapDefinition = {
-  id: 'drydock',
+  id: 'range',
   name: 'FIRING RANGE',
   location: 'Helio-Forge Ballistics Bay',
   description: 'Armored moving targets at 10m, 25m, and 50m with live DPS telemetry.',
@@ -555,7 +585,6 @@ export const FIRING_RANGE_MAP: MapDefinition = {
   domFlags: [],
   hardpoints: [],
   wallBuys: [],
-  mysteryCratePos: { x: 0, y: -10, z: 0 },
   perkTerminals: [],
   accentLights: [
     { x: 0, y: 4.8, z: -10, color: '#22d3ee', intensity: 12, distance: 20 },

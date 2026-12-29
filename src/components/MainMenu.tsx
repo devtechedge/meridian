@@ -1,6 +1,8 @@
 'use client';
 
+import { useEffect } from 'react';
 import { Crosshair, Play, Settings, Shield, Sliders, Trophy } from 'lucide-react';
+import { DEFAULT_KEYBINDS, formatKeyCode } from '../game/core/InputManager';
 import { MAP_LIST } from '../game/data/maps';
 import { WEAPONS } from '../game/data/weapons';
 import { BotDifficulty, GameMode, MapId, SavedProfile } from '../game/types';
@@ -45,12 +47,28 @@ export function MainMenu({
   onOpenSettings,
   onHoverCue,
 }: MainMenuProps) {
-  const activeLoadout = profile.loadouts[profile.activeLoadoutIndex];
-  const primaryDef = WEAPONS[activeLoadout.primaryWeapon];
+  const safeIdx = Math.max(0, Math.min(profile.loadouts.length - 1, profile.activeLoadoutIndex));
+  const activeLoadout = profile.loadouts[safeIdx] ?? profile.loadouts[0];
+  const primaryDef = WEAPONS[activeLoadout.primaryWeapon] ?? WEAPONS.ar41_vexor;
   const currentMap = MAP_LIST.find((m) => m.id === selectedMap) ?? MAP_LIST[0];
+  const currentMode = MODES.find((m) => m.id === selectedMode) ?? MODES[0];
+
+  const kb = (action: keyof typeof DEFAULT_KEYBINDS) =>
+    formatKeyCode(profile.settings.keybinds?.[action] ?? DEFAULT_KEYBINDS[action]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'Enter' && !e.repeat) {
+        onDeploy();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onDeploy]);
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between overflow-y-auto">
       {/* Subtle directional dark scrim on left flank for sharp contrast */}
       <div
         className="fixed inset-0 pointer-events-none"
@@ -61,20 +79,18 @@ export function MainMenu({
       />
 
       {/* Top Navigation Bar */}
-      <header className="relative z-10 flex items-center justify-between gap-6 px-7 py-5 pointer-events-auto">
+      <header className="relative z-10 flex items-center justify-between gap-4 px-7 py-5 pointer-events-auto">
         <div className="font-display text-2xl font-bold tracking-[0.14em] text-white uppercase whitespace-nowrap shrink-0">
           Meridian
         </div>
 
-        <nav className="flex items-center gap-6 text-sm font-display font-bold tracking-[0.12em] uppercase">
-          <button
-            type="button"
-            onMouseEnter={onHoverCue}
-            onClick={onDeploy}
-            className="text-amber-400 border-b-2 border-amber-400 pb-1 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Play
-          </button>
+        <nav
+          aria-label="Primary navigation"
+          className="flex items-center gap-6 text-sm font-display font-bold tracking-[0.12em] uppercase overflow-x-auto no-scrollbar"
+        >
+          <span className="text-amber-400 border-b-2 border-amber-400 pb-1 whitespace-nowrap shrink-0">
+            Lobby
+          </span>
           <button
             type="button"
             onMouseEnter={onHoverCue}
@@ -121,7 +137,7 @@ export function MainMenu({
       </header>
 
       {/* Main Content: Left-anchored Title Lockup + Lobby Panel */}
-      <div className="relative z-10 px-7 pb-8 flex flex-col gap-6 max-w-[520px] pointer-events-auto">
+      <div className="relative z-10 px-7 pb-4 flex flex-col gap-5 max-w-[520px] pointer-events-auto">
         <div>
           <svg
             viewBox="0 0 380 86"
@@ -170,6 +186,7 @@ export function MainMenu({
                 <button
                   key={m.id}
                   type="button"
+                  aria-pressed={selectedMap === m.id}
                   onMouseEnter={onHoverCue}
                   onClick={() => onSelectMap(m.id)}
                   className={`py-2 px-2 text-xs font-display font-bold tracking-wider uppercase border cursor-pointer transition-colors ${
@@ -186,14 +203,20 @@ export function MainMenu({
 
           {/* Mode */}
           <div>
-            <div className="text-[10px] font-mono-num tracking-widest text-slate-400 uppercase mb-1.5">
-              Operation Mode
+            <div className="flex items-baseline justify-between gap-2 mb-1.5">
+              <span className="text-[10px] font-mono-num tracking-widest text-slate-400 uppercase">
+                Operation Mode
+              </span>
+              <span className="text-[10px] font-mono-num text-amber-300/90">
+                {currentMode.desc}
+              </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {MODES.map((m) => (
                 <button
                   key={m.id}
                   type="button"
+                  aria-pressed={selectedMode === m.id}
                   onMouseEnter={onHoverCue}
                   onClick={() => onSelectMode(m.id)}
                   className={`py-2 px-2 text-xs font-display font-bold tracking-wider uppercase border cursor-pointer transition-colors ${
@@ -209,14 +232,16 @@ export function MainMenu({
           </div>
 
           {/* Difficulty & Loadout */}
-          <div className="flex items-center justify-between gap-3 pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div className="flex items-center gap-1">
               {DIFFS.map((d) => (
                 <button
                   key={d}
                   type="button"
+                  aria-pressed={selectedDifficulty === d}
+                  onMouseEnter={onHoverCue}
                   onClick={() => onSelectDifficulty(d)}
-                  className={`px-2 py-1 text-[10px] font-mono-num uppercase border cursor-pointer ${
+                  className={`px-2 py-1 text-[10px] font-mono-num uppercase border cursor-pointer transition-colors ${
                     selectedDifficulty === d
                       ? 'bg-white text-slate-950 border-white font-bold'
                       : 'bg-slate-900/60 text-slate-400 border-white/10 hover:text-white'
@@ -229,6 +254,7 @@ export function MainMenu({
 
             <button
               type="button"
+              onMouseEnter={onHoverCue}
               onClick={onOpenGunsmith}
               className="flex items-center gap-1.5 text-[11px] font-mono-num text-cyan-300 hover:text-cyan-200 cursor-pointer whitespace-nowrap"
             >
@@ -249,11 +275,14 @@ export function MainMenu({
             Deploy
           </button>
         </div>
-
-        <div className="fixed bottom-5 right-7 text-[11px] font-mono-num text-slate-300/90 tracking-wide whitespace-nowrap bg-[#090C11]/72 px-3 py-1 border border-white/10 pointer-events-none">
-          WASD Move · LMB Fire · RMB ADS · V FPP/TPP · B Bodycam · Q/E Lean · C Slide · Esc Pause
-        </div>
       </div>
+
+      {/* Normal-flow bottom keybind strip so it never overlaps the lobby panel */}
+      <footer className="relative z-10 px-7 pb-4 pt-1 flex justify-end pointer-events-none">
+        <div className="text-[11px] font-mono-num text-slate-300/90 tracking-wide bg-[#090C11]/72 px-3 py-1 border border-white/10 max-w-full overflow-x-auto whitespace-nowrap">
+          {kb('moveForward')}{kb('moveLeft')}{kb('moveBackward')}{kb('moveRight')} Move · LMB Fire · RMB ADS · {kb('toggleCamera')} FPP/TPP · {kb('toggleBodycam')} Bodycam · {kb('leanLeft')}/{kb('leanRight')} Lean · {kb('crouch')} Slide · Esc Pause
+        </div>
+      </footer>
     </div>
   );
 }

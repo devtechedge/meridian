@@ -1,5 +1,6 @@
 'use client';
 
+import { memo, useMemo } from 'react';
 import {
   Camera,
   Crosshair,
@@ -9,6 +10,7 @@ import {
   Target,
   Zap,
 } from 'lucide-react';
+import { DEFAULT_KEYBINDS, formatKeyCode } from '../game/core/InputManager';
 import { SCORESTREAK_LIST } from '../game/data/weapons';
 import { CrosshairSettings, GameHUDState, ScorestreakId } from '../game/types';
 import { MinimapCanvas } from './MinimapCanvas';
@@ -18,6 +20,7 @@ interface GameHUDProps {
   showTelemetry?: boolean;
   crosshair?: CrosshairSettings;
   hudScale?: number;
+  keybinds?: Record<string, string>;
   onTriggerStreak: (id: ScorestreakId) => void;
   onToggleCamera: () => void;
   onResumePointerLock: () => void;
@@ -39,24 +42,69 @@ function getHeadingLabel(yawRad: number): string {
   return `${Math.round(deg).toString().padStart(3, '0')}° ${dirs[idx]}`;
 }
 
-export function GameHUD({
+function clampPct(norm: number): number {
+  return Math.max(4, Math.min(96, norm * 100));
+}
+
+function formatLiveDate(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function GameHUDImpl({
   hud,
   showTelemetry = false,
   crosshair,
   hudScale = 1,
+  keybinds,
   onTriggerStreak,
   onToggleCamera,
   onResumePointerLock,
+  onSkipKillcam,
 }: GameHUDProps) {
+  const safeScale = Math.max(0.8, Math.min(1.25, hudScale));
   const showHitmarker =
     hud.lastHitmarker !== null && hud.snapshotTime - hud.lastHitmarker.timestamp < 175;
   const hmType = hud.lastHitmarker?.type;
-  const lowHpRatio = Math.max(0, Math.min(1, 1 - hud.hp / Math.max(1, hud.maxHp)));
+  const safeMaxHp = Math.max(1, hud.maxHp);
+  const hpPct = Math.max(0, Math.min(100, (hud.hp / safeMaxHp) * 100));
+  const lowHpRatio = Math.max(0, Math.min(1, 1 - hud.hp / safeMaxHp));
+  const safeMagSize = Math.max(1, hud.magSize);
+  const ammoRatio = hud.ammo / safeMagSize;
+  const ammoColorClass = hud.reloading
+    ? 'text-amber-300'
+    : hud.ammo === 0
+      ? 'text-red-400'
+      : ammoRatio <= 0.25
+        ? 'text-amber-400'
+        : 'text-white';
   const crosshairGap = Math.max(4, Math.min(26, hud.spreadDeg * 3.4));
+  const reticleGap =
+    (crosshair?.gap ?? crosshairGap) + (crosshair?.style === 'dynamic' ? crosshairGap * 0.35 : 0);
+
+  const liveDate = useMemo(() => formatLiveDate(), []);
+
+  const bindLabel = (action: keyof typeof DEFAULT_KEYBINDS) =>
+    formatKeyCode(keybinds?.[action] ?? DEFAULT_KEYBINDS[action]);
+
+  const grenadeKey = bindLabel('grenade');
+  const tacticalKey = bindLabel('tactical');
+  const cameraKey = bindLabel('toggleCamera');
+  const streakKeyMap: Record<ScorestreakId, string> = {
+    recon_drone: bindLabel('streakRecon'),
+    auto_turret: bindLabel('streakTurret'),
+    orbital_strike: bindLabel('streakOrbital'),
+  };
+
+  const activeHardpoint =
+    hud.mode === 'HP' ? hud.objectives.find((o) => o.active) ?? null : null;
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none overflow-hidden z-20">
-      {/* Subtle static filmic edge vignette (zero GPU filter cost) */}
+      {/* Subtle static filmic edge vignette */}
       {hud.phase === 'live' && !hud.isSniperScoped && (
         <div
           className="fixed inset-0 pointer-events-none"
@@ -67,12 +115,14 @@ export function GameHUD({
         />
       )}
 
-      {/* Low-HP Vignette */}
+      {/* Low-HP Radial Vignette (GPU-cheap CSS gradient, no animated box-shadow) */}
       {lowHpRatio > 0.15 && (
         <div
           className="fixed inset-0 pointer-events-none"
           style={{
-            boxShadow: `inset 0 0 ${Math.round(lowHpRatio * 140)}px rgba(220, 38, 38, ${lowHpRatio * 0.65})`,
+            opacity: lowHpRatio * 0.8,
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(220,38,38,0) 42%, rgba(220,38,38,0.58) 100%)',
           }}
         />
       )}
@@ -112,46 +162,58 @@ export function GameHUD({
       {/* Bodycam lens timestamp & corner mount brackets */}
       {hud.cameraMode === 'BODYCAM' && (
         <div className="fixed inset-0 pointer-events-none bodycam-lines">
-          <div className="absolute inset-0" style={{ boxShadow: 'inset 0 0 115px rgba(0,0,0,0.78)' }} />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 48%, rgba(0,0,0,0.78) 100%)',
+            }}
+          />
           <div className="absolute top-4 left-4 w-7 h-7 border-t-2 border-l-2 border-white/40" />
           <div className="absolute top-4 right-4 w-7 h-7 border-t-2 border-r-2 border-white/40" />
           <div className="absolute bottom-4 left-4 w-7 h-7 border-b-2 border-l-2 border-white/40" />
           <div className="absolute bottom-4 right-4 w-7 h-7 border-b-2 border-r-2 border-white/40" />
           <div className="absolute top-6 right-7 flex items-center gap-2 font-mono-num text-[11px] tracking-widest text-amber-300/95 bg-black/75 px-2.5 py-1 border border-amber-500/40">
             <span className="w-2 h-2 rounded-full bg-red-500" />
-            REC · AXON-4K // 2041-12-28 · {formatClock(hud.matchElapsedSec)}
+            REC · AXON-4K // {liveDate} · {formatClock(hud.matchElapsedSec)}
           </div>
         </div>
       )}
 
       {/* Orbital Tungsten Strike Thermal Drone Overlay */}
       {hud.streaksActive.orbitalTargeting && (
-        <div className="fixed inset-0 pointer-events-none" style={{ boxShadow: 'inset 0 0 120px rgba(245,158,11,0.35)' }}>
+        <div
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(245,158,11,0) 50%, rgba(245,158,11,0.3) 100%)',
+          }}
+        >
           <div className="absolute inset-0 border-2 border-amber-500/40 m-6" />
           <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-44 h-44 rounded-full border-2 border-amber-400/80 flex items-center justify-center">
             <div className="w-2 h-2 rounded-full bg-amber-400" />
           </div>
-          <div className="absolute bottom-24 left-1/2 -translate-x-1/2 bg-[#090C11]/90 border border-amber-500/60 px-5 py-2 font-display text-lg tracking-wider text-amber-400 uppercase">
-            Orbital Strike Targeting · {hud.streaksActive.orbitalStrikesLeft} Rods Left · Click to Drop · WASD Pan · Esc Cancel
+          <div className="absolute bottom-24 left-1/2 -translate-x-1/2 bg-[#090C11]/90 border border-amber-500/60 px-5 py-2 font-display text-lg tracking-wider text-amber-400 uppercase whitespace-nowrap">
+            Orbital Strike Targeting · {hud.streaksActive.orbitalStrikesLeft} Rods Left · Click to Drop · Esc Cancel
           </div>
         </div>
       )}
 
-      {/* Variable Sniper Scope Overlay with mil-dot stadia lines & duplex posts */}
+      {/* Variable Sniper Scope Overlay with pure CSS radial vignette & mil-dot stadia */}
       {hud.isSniperScoped && (
-        <div className="fixed inset-0 pointer-events-none flex items-center justify-center bg-black/70">
-          <div
-            className="w-[74vh] h-[74vh] rounded-full border-4 border-black relative overflow-hidden"
-            style={{ boxShadow: '0 0 0 9999px rgba(0,0,0,0.94)' }}
-          >
-            {/* Thin illuminated crosshairs */}
+        <div
+          className="fixed inset-0 pointer-events-none flex items-center justify-center"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 0%, rgba(0,0,0,0) 36.2vh, rgba(0,0,0,0.96) 37.2vh, rgba(0,0,0,0.98) 100%)',
+          }}
+        >
+          <div className="w-[74vh] h-[74vh] rounded-full border-4 border-black relative overflow-hidden">
             <div className="absolute inset-x-0 top-1/2 h-[1px] bg-cyan-200/85" />
             <div className="absolute inset-y-0 left-1/2 w-[1px] bg-cyan-200/85" />
-            {/* Duplex outer heavy posts */}
             <div className="absolute left-0 top-1/2 w-[26%] h-[3px] -translate-y-1/2 bg-black/95" />
             <div className="absolute right-0 top-1/2 w-[26%] h-[3px] -translate-y-1/2 bg-black/95" />
             <div className="absolute left-1/2 bottom-0 h-[26%] w-[3px] -translate-x-1/2 bg-black/95" />
-            {/* Mil-dot elevation & windage hash marks */}
             {[1, 2, 3, 4].map((step) => (
               <div key={`v-${step}`}>
                 <div
@@ -169,19 +231,19 @@ export function GameHUD({
               </div>
             ))}
             <div className="absolute left-1/2 top-1/2 w-1.5 h-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-400" />
-            <div className="absolute bottom-10 left-1/2 -translate-x-1/2 font-mono-num text-[11px] tracking-widest text-cyan-300/90">
-              {hud.holdingBreath ? 'BREATH LOCKED' : 'HOLD SHIFT · STEADY'}
+            <div className="absolute bottom-10 left-1/2 -translate-x-1/2 font-mono-num text-[11px] tracking-widest text-cyan-300/90 whitespace-nowrap">
+              {hud.holdingBreath ? 'BREATH LOCKED' : `HOLD ${bindLabel('sprint')} · STEADY`}
             </div>
           </div>
         </div>
       )}
 
-      {/* Projected World Objective Markers */}
+      {/* Projected World Objective Markers (clamped within 4%..96% viewport) */}
       {hud.worldMarkers.map((m) => (
         <div
           key={m.id}
           className="fixed -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none"
-          style={{ left: `${m.sx * 100}%`, top: `${m.sy * 100}%` }}
+          style={{ left: `${clampPct(m.sx)}%`, top: `${clampPct(m.sy)}%` }}
         >
           <div
             className={`px-1.5 py-0.5 text-[11px] font-display font-bold tracking-wider border ${
@@ -202,13 +264,13 @@ export function GameHUD({
         </div>
       ))}
 
-      {/* Incoming Grenade Warning */}
+      {/* Incoming Grenade Warning (clamped within 4%..96% viewport) */}
       {hud.grenadeWarning && (
         <div
           className="fixed -translate-x-1/2 -translate-y-1/2 bg-red-600/90 border border-amber-300 px-2 py-1 text-[11px] font-display font-bold tracking-wider text-white flex items-center gap-1"
           style={{
-            left: `${hud.grenadeWarning.sx * 100}%`,
-            top: `${hud.grenadeWarning.sy * 100}%`,
+            left: `${clampPct(hud.grenadeWarning.sx)}%`,
+            top: `${clampPct(hud.grenadeWarning.sy)}%`,
           }}
         >
           <Flame className="w-3.5 h-3.5" />
@@ -222,7 +284,7 @@ export function GameHUD({
         return (
           <div
             key={d.id}
-            className="fixed left-1/2 top-1/2 w-44 h-44 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+            className="fixed left-1/2 top-1/2 w-44 h-44 pointer-events-none"
             style={{ transform: `translate(-50%, -50%) rotate(${-deg}deg)`, opacity: d.intensity }}
           >
             <div className="w-10 h-1.5 bg-red-500 mx-auto mt-1 rounded-full" />
@@ -241,59 +303,64 @@ export function GameHUD({
       {/* Center Dynamic Reticle & Hitmarkers */}
       {!hud.isSniperScoped && !hud.streaksActive.orbitalTargeting && hud.phase === 'live' && (
         <div
-          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-          style={{ opacity: crosshair?.opacity ?? 0.9, transform: `translate(-50%, -50%) scale(${hudScale})` }}
+          className="fixed left-1/2 top-1/2 pointer-events-none"
+          style={{
+            opacity: crosshair?.opacity ?? 0.9,
+            transform: `translate(-50%, -50%) scale(${safeScale})`,
+          }}
         >
-          {/* Center dot */}
           <div
-            className="rounded-full shadow"
+            className="rounded-full"
             style={{
               width: `${Math.max(2, (crosshair?.thickness ?? 2) + 1)}px`,
               height: `${Math.max(2, (crosshair?.thickness ?? 2) + 1)}px`,
               backgroundColor: crosshair?.color ?? '#f59e0b',
+              boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
             }}
           />
-          {/* Reticle ticks honoring style/gap/thickness/color */}
           {crosshair?.style !== 'dot' && (
             <>
               {crosshair?.style !== 't_shape' && (
                 <div
                   className="absolute left-1/2 h-2.5 -translate-x-1/2"
                   style={{
-                    bottom: `${(crosshair?.gap ?? crosshairGap) + (crosshair?.style === 'dynamic' ? crosshairGap * 0.35 : 0)}px`,
+                    bottom: `${reticleGap}px`,
                     width: `${crosshair?.thickness ?? 2}px`,
                     backgroundColor: crosshair?.color ?? '#ffffff',
+                    boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
                   }}
                 />
               )}
               <div
                 className="absolute left-1/2 h-2.5 -translate-x-1/2"
                 style={{
-                  top: `${(crosshair?.gap ?? crosshairGap) + (crosshair?.style === 'dynamic' ? crosshairGap * 0.35 : 0)}px`,
+                  top: `${reticleGap}px`,
                   width: `${crosshair?.thickness ?? 2}px`,
                   backgroundColor: crosshair?.color ?? '#ffffff',
+                  boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
                 }}
               />
               <div
                 className="absolute top-1/2 w-2.5 -translate-y-1/2"
                 style={{
-                  right: `${(crosshair?.gap ?? crosshairGap) + (crosshair?.style === 'dynamic' ? crosshairGap * 0.35 : 0)}px`,
+                  right: `${reticleGap}px`,
                   height: `${crosshair?.thickness ?? 2}px`,
                   backgroundColor: crosshair?.color ?? '#ffffff',
+                  boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
                 }}
               />
               <div
                 className="absolute top-1/2 w-2.5 -translate-y-1/2"
                 style={{
-                  left: `${(crosshair?.gap ?? crosshairGap) + (crosshair?.style === 'dynamic' ? crosshairGap * 0.35 : 0)}px`,
+                  left: `${reticleGap}px`,
                   height: `${crosshair?.thickness ?? 2}px`,
                   backgroundColor: crosshair?.color ?? '#ffffff',
+                  boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
                 }}
               />
             </>
           )}
 
-          {/* Classic Hitmarker X */}
           {showHitmarker && (
             <div
               className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 ${
@@ -308,7 +375,9 @@ export function GameHUD({
                     ? 'bg-red-500 w-[3px]'
                     : hmType === 'headshot'
                       ? 'bg-amber-400'
-                      : 'bg-white'
+                      : hmType === 'armor'
+                        ? 'bg-cyan-300'
+                        : 'bg-white'
                 }`}
               />
               <div
@@ -317,7 +386,9 @@ export function GameHUD({
                     ? 'bg-red-500 w-[3px]'
                     : hmType === 'headshot'
                       ? 'bg-amber-400'
-                      : 'bg-white'
+                      : hmType === 'armor'
+                        ? 'bg-cyan-300'
+                        : 'bg-white'
                 }`}
               />
             </div>
@@ -329,7 +400,7 @@ export function GameHUD({
       {hud.barrelObstructed && hud.cameraMode === 'TPP' && hud.phase === 'live' && (
         <div
           className="fixed -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-          style={{ left: `${hud.barrelObstructed.sx * 100}%`, top: `${hud.barrelObstructed.sy * 100}%` }}
+          style={{ left: `${clampPct(hud.barrelObstructed.sx)}%`, top: `${clampPct(hud.barrelObstructed.sy)}%` }}
         >
           <div className="w-3 h-3 rounded-full border border-red-400 bg-red-500/35" />
         </div>
@@ -384,8 +455,11 @@ export function GameHUD({
         </div>
       )}
 
-      {/* Top-Left: Circular Radar Minimap */}
-      <div className="fixed top-4 left-4 flex flex-col items-start gap-2">
+      {/* Top-Left: Circular Radar Minimap (scaled via hudScale) */}
+      <div
+        className="fixed top-4 left-4 flex flex-col items-start gap-2"
+        style={{ transform: `scale(${safeScale})`, transformOrigin: 'top left' }}
+      >
         <MinimapCanvas
           mapId={hud.mapId}
           playerPos={hud.playerPos}
@@ -403,7 +477,10 @@ export function GameHUD({
       </div>
 
       {/* Top-Center: Compass & Match Score Banner */}
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
+      <div
+        className="fixed top-4 left-1/2 flex flex-col items-center gap-1.5"
+        style={{ transform: `translateX(-50%) scale(${safeScale})`, transformOrigin: 'top center' }}
+      >
         <div className="bg-[#090C11]/85 border border-white/12 px-4 py-0.5 font-mono-num text-xs tracking-widest text-slate-300">
           {getHeadingLabel(hud.playerYawRad)}
         </div>
@@ -481,10 +558,33 @@ export function GameHUD({
             ))}
           </div>
         )}
+
+        {/* Active Hardpoint Status / Timer Chip */}
+        {activeHardpoint && (
+          <div
+            className={`px-3 py-0.5 border font-mono-num text-[11px] font-semibold tracking-wider uppercase flex items-center gap-2 ${
+              activeHardpoint.owner === 'helio'
+                ? 'bg-cyan-500/20 border-cyan-400/70 text-cyan-200'
+                : activeHardpoint.owner === 'brine'
+                  ? 'bg-red-500/20 border-red-400/70 text-red-200'
+                  : activeHardpoint.owner === 'contested'
+                    ? 'bg-amber-500/25 border-amber-400/80 text-amber-200'
+                    : 'bg-[#090C11]/85 border-white/20 text-slate-200'
+            }`}
+          >
+            <span>{activeHardpoint.label}</span>
+            {activeHardpoint.timeRemaining !== undefined && (
+              <span className="text-amber-300">{formatClock(activeHardpoint.timeRemaining)}</span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Top-Right: Killfeed */}
-      <div className="fixed top-4 right-4 flex flex-col items-end gap-1.5 max-w-xs">
+      <div
+        className="fixed top-4 right-4 flex flex-col items-end gap-1.5 max-w-xs"
+        style={{ transform: `scale(${safeScale})`, transformOrigin: 'top right' }}
+      >
         {hud.killfeed.slice(0, 5).map((k) => (
           <div
             key={k.id}
@@ -505,11 +605,15 @@ export function GameHUD({
 
       {/* Right Edge: Stacked Scorestreaks */}
       {hud.mode !== 'RANGE' && (
-        <div className="fixed right-4 top-1/2 -translate-y-1/2 flex flex-col gap-2 pointer-events-auto">
+        <div
+          className="fixed right-4 top-1/2 flex flex-col gap-2 pointer-events-auto"
+          style={{ transform: `translateY(-50%) scale(${safeScale})`, transformOrigin: 'right center' }}
+        >
           {SCORESTREAK_LIST.map((s) => {
             const ready = hud.streaksReady[s.id];
             const progress = Math.min(1, hud.streakPoints / s.cost);
             const Icon = s.id === 'recon_drone' ? Radar : s.id === 'auto_turret' ? Target : Zap;
+            const hk = streakKeyMap[s.id];
             return (
               <button
                 key={s.id}
@@ -519,7 +623,7 @@ export function GameHUD({
                   e.currentTarget.blur();
                   onTriggerStreak(s.id);
                 }}
-                aria-label={`${s.name} hotkey ${s.hotkey}`}
+                aria-label={`${s.name} hotkey ${hk}`}
                 className={`w-12 h-12 border flex flex-col items-center justify-center relative transition-colors ${
                   ready
                     ? 'bg-amber-500/90 border-amber-200 text-slate-950 cursor-pointer'
@@ -527,7 +631,7 @@ export function GameHUD({
                 }`}
               >
                 <Icon className="w-4 h-4" />
-                <span className="text-[9px] font-mono-num font-bold mt-0.5">[{s.hotkey}]</span>
+                <span className="text-[9px] font-mono-num font-bold mt-0.5">[{hk}]</span>
                 {!ready && (
                   <div
                     className="absolute bottom-0 left-0 h-0.5 bg-amber-500"
@@ -541,7 +645,10 @@ export function GameHUD({
       )}
 
       {/* Bottom-Left: Health, Stance, Sprint */}
-      <div className="fixed bottom-5 left-5 bg-[#090C11]/88 border border-white/15 px-4 py-2.5 clip-tac-sm flex flex-col gap-1.5 w-52">
+      <div
+        className="fixed bottom-5 left-5 bg-[#090C11]/88 border border-white/15 px-4 py-2.5 clip-tac-sm flex flex-col gap-1.5 w-52"
+        style={{ transform: `scale(${safeScale})`, transformOrigin: 'bottom left' }}
+      >
         <div className="flex items-end justify-between">
           <div className="flex items-baseline gap-1.5">
             <span className="text-[11px] font-bold tracking-widest text-slate-300 uppercase">HP</span>
@@ -560,20 +667,23 @@ export function GameHUD({
         <div className="h-2 bg-slate-800 border border-white/15 overflow-hidden">
           <div
             className={`h-full transition-all duration-100 ${hud.hp < 35 ? 'bg-red-500' : 'bg-cyan-400'}`}
-            style={{ width: `${Math.min(100, (hud.hp / hud.maxHp) * 100)}%` }}
+            style={{ width: `${hpPct}%` }}
           />
         </div>
         <div className="h-1 bg-slate-800 overflow-hidden">
           <div
             className="h-full bg-amber-400"
-            style={{ width: `${hud.tacSprintEnergy * 100}%` }}
+            style={{ width: `${Math.max(0, Math.min(100, hud.tacSprintEnergy * 100))}%` }}
           />
         </div>
       </div>
 
       {/* Bottom-Center: Firing Range Stats */}
       {hud.rangeStats && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-[#090C11]/88 border border-white/15 px-5 py-2 flex items-center gap-6">
+        <div
+          className="fixed bottom-5 left-1/2 bg-[#090C11]/88 border border-white/15 px-5 py-2 flex items-center gap-6"
+          style={{ transform: `translateX(-50%) scale(${safeScale})`, transformOrigin: 'bottom center' }}
+        >
           <div className="text-center">
             <div className="text-[10px] tracking-widest text-slate-400 uppercase">Last Hit</div>
             <div className="font-display text-2xl font-bold text-amber-400 font-mono-num leading-none">
@@ -602,7 +712,10 @@ export function GameHUD({
       )}
 
       {/* Bottom-Right: Weapon, Ammo, Grenades, Camera Angle */}
-      <div className="fixed bottom-5 right-5 flex flex-col items-end gap-1.5">
+      <div
+        className="fixed bottom-5 right-5 flex flex-col items-end gap-1.5"
+        style={{ transform: `scale(${safeScale})`, transformOrigin: 'bottom right' }}
+      >
         <div className="flex items-center gap-2 pointer-events-auto">
           <button
             type="button"
@@ -615,7 +728,7 @@ export function GameHUD({
             className="flex items-center gap-1.5 bg-[#090C11]/88 border border-white/15 px-2.5 py-1 text-[11px] font-mono-num text-cyan-300 hover:border-cyan-400/70 transition-colors cursor-pointer"
           >
             <Camera className="w-3.5 h-3.5" />
-            {hud.cameraMode} {hud.cameraMode === 'TPP' ? (hud.shoulderSide > 0 ? 'R' : 'L') : ''} [V]
+            {hud.cameraMode} {hud.cameraMode === 'TPP' ? (hud.shoulderSide > 0 ? 'R' : 'L') : ''} [{cameraKey}]
           </button>
         </div>
 
@@ -630,17 +743,17 @@ export function GameHUD({
             <div className="flex items-center gap-3 mt-1.5 text-[11px] font-mono-num text-slate-300">
               <span className="flex items-center gap-1">
                 <Flame className="w-3 h-3 text-red-400" />
-                G:{hud.grenades}
+                {grenadeKey}:{hud.grenades}
               </span>
               <span className="flex items-center gap-1">
                 <Shield className="w-3 h-3 text-cyan-400" />
-                4:{hud.tacticalCount}
+                {tacticalKey}:{hud.tacticalCount}
               </span>
             </div>
           </div>
 
           <div className="text-right">
-            <div className="font-display text-4xl font-bold leading-none text-white font-mono-num">
+            <div className={`font-display text-4xl font-bold leading-none font-mono-num ${ammoColorClass}`}>
               {hud.reloading ? 'RLD' : hud.ammo}
             </div>
             <div className="font-mono-num text-xs text-slate-400 mt-0.5">
@@ -650,7 +763,7 @@ export function GameHUD({
         </div>
         {hud.reloading && (
           <div className="w-40 h-1 bg-slate-800 overflow-hidden">
-            <div className="h-full bg-amber-400" style={{ width: `${hud.reloadProgress * 100}%` }} />
+            <div className="h-full bg-amber-400" style={{ width: `${Math.max(0, Math.min(100, hud.reloadProgress * 100))}%` }} />
           </div>
         )}
       </div>
@@ -668,6 +781,19 @@ export function GameHUD({
           </button>
         </div>
       )}
+
+      {/* Optional subtle skip button during killcam when HUD stays mounted */}
+      {hud.killcam?.active && hud.killcam.canSkip && (
+        <button
+          type="button"
+          onClick={onSkipKillcam}
+          className="fixed bottom-20 right-6 pointer-events-auto bg-[#090C11]/90 border border-amber-500/50 px-3 py-1 text-[11px] font-mono-num uppercase tracking-wider text-amber-400 hover:text-amber-200 cursor-pointer"
+        >
+          Skip [{bindLabel('jump')}]
+        </button>
+      )}
     </div>
   );
 }
+
+export const GameHUD = memo(GameHUDImpl);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Lock, Target, X } from 'lucide-react';
 import {
   BARREL_ATTACHMENTS,
@@ -42,6 +42,14 @@ interface GunsmithModalProps {
 
 type GunsmithTab = 'weapons' | 'attachments' | 'camo' | 'perks';
 
+const BASE_ATTACHMENTS: AttachmentSelection = {
+  optic: 'iron',
+  muzzle: 'standard',
+  barrel: 'standard',
+  underbarrel: 'none',
+  magazine: 'standard',
+};
+
 export function GunsmithModal({
   visible,
   loadouts,
@@ -54,50 +62,134 @@ export function GunsmithModal({
 }: GunsmithModalProps) {
   const [tab, setTab] = useState<GunsmithTab>('attachments');
 
+  useEffect(() => {
+    if (!visible) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [visible, onClose]);
+
+  const safeIndex = Math.max(0, Math.min(loadouts.length - 1, activeIndex));
+  const slot = loadouts[safeIndex] ?? loadouts[0];
+  const weaponDef = WEAPONS[slot.primaryWeapon] ?? WEAPONS.ar41_vexor;
+  const hasRapidRig = slot.perks.includes('rapid_rig');
+
+  const computed = useMemo(() => {
+    const stats = computeWeaponStats(slot.primaryWeapon, slot.attachments, hasRapidRig);
+    const baseStats = computeWeaponStats(slot.primaryWeapon, BASE_ATTACHMENTS);
+    const cmp = computeWeaponComparisonDelta(weaponDef, slot.attachments, hasRapidRig);
+    const curve = sampleFalloffCurve(weaponDef, stats, 80, 10);
+    const baseCurve = sampleFalloffCurve(weaponDef, baseStats, 80, 10);
+    const maxDmg = Math.max(
+      10,
+      ...curve.map((p) => p.damage),
+      ...baseCurve.map((p) => p.damage)
+    );
+    const toPoints = (arr: typeof curve) =>
+      arr
+        .map((p, idx) => {
+          const x = (idx / Math.max(1, arr.length - 1)) * 220;
+          const y = 42 - (p.damage / maxDmg) * 34;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(' ');
+    return {
+      stats,
+      baseStats,
+      cmp,
+      curve,
+      modPts: toPoints(curve),
+      basePts: toPoints(baseCurve),
+      dpsDelta: cmp.dps - cmp.baseDps,
+      ttkDelta: cmp.ttkMs - cmp.baseTtkMs,
+      adsDeltaMs: Math.round(stats.adsTimeMs - baseStats.adsTimeMs),
+    };
+  }, [slot.primaryWeapon, slot.attachments, hasRapidRig, weaponDef]);
+
   if (!visible) return null;
 
-  const slot = loadouts[activeIndex];
-  const weaponDef = WEAPONS[slot.primaryWeapon];
-  const stats = computeWeaponStats(slot.primaryWeapon, slot.attachments, slot.perks.includes('rapid_rig'));
-  const baseStats = computeWeaponStats(slot.primaryWeapon, {
-    optic: 'iron',
-    muzzle: 'standard',
-    barrel: 'standard',
-    underbarrel: 'none',
-    magazine: 'standard',
-  });
+  const { stats, baseStats, cmp, curve, modPts, basePts, dpsDelta, ttkDelta, adsDeltaMs } = computed;
   const killsForWeapon = weaponKills[slot.primaryWeapon] ?? 0;
 
   const setAttachment = <K extends keyof AttachmentSelection>(key: K, val: AttachmentSelection[K]) => {
-    onUpdateLoadout(activeIndex, {
+    onUpdateLoadout(safeIndex, {
       ...slot,
       attachments: { ...slot.attachments, [key]: val },
     });
   };
 
+  // Swap instead of duplicating a perk across slots
   const togglePerk = (perkId: PerkId, slotIdx: number) => {
     const next: [PerkId, PerkId, PerkId] = [...slot.perks];
+    const existingIdx = next.indexOf(perkId);
+    if (existingIdx !== -1 && existingIdx !== slotIdx) {
+      next[existingIdx] = next[slotIdx];
+    }
     next[slotIdx] = perkId;
-    onUpdateLoadout(activeIndex, { ...slot, perks: next });
+    onUpdateLoadout(safeIndex, { ...slot, perks: next });
+  };
+
+  const selectWeapon = (wid: WeaponId) => {
+    const w = WEAPONS[wid];
+    const nextWeaponKills = weaponKills[wid] ?? 0;
+    const sanitizedCamo: CamoId = isCamoUnlocked(slot.camo, nextWeaponKills)
+      ? slot.camo
+      : 'matte_carbon';
+    onUpdateLoadout(safeIndex, {
+      ...slot,
+      primaryWeapon: wid,
+      camo: sanitizedCamo,
+      attachments: {
+        ...slot.attachments,
+        optic: w.allowedOptics.includes(slot.attachments.optic)
+          ? slot.attachments.optic
+          : 'iron',
+      },
+    });
   };
 
   const statRows = [
-    { label: 'Damage', val: stats.damage * stats.pellets, base: baseStats.damage * baseStats.pellets, max: 160 },
-    { label: 'Fire Rate', val: stats.fireRateRpm, base: baseStats.fireRateRpm, max: 1000 },
-    { label: 'Range', val: stats.range, base: baseStats.range, max: 120 },
-    { label: 'Recoil Ctrl', val: stats.recoilControl, base: baseStats.recoilControl, max: 100 },
-    { label: 'ADS Speed', val: 480 - stats.adsTimeMs, base: 480 - baseStats.adsTimeMs, max: 400 },
-    { label: 'Mobility', val: stats.mobility, base: baseStats.mobility, max: 100 },
-    { label: 'Magazine', val: stats.magSize, base: baseStats.magSize, max: 110 },
+    { label: 'Damage', val: stats.damage * stats.pellets, base: baseStats.damage * baseStats.pellets, max: 160, unit: '' },
+    { label: 'Fire Rate', val: stats.fireRateRpm, base: baseStats.fireRateRpm, max: 1000, unit: '' },
+    { label: 'Range', val: stats.range, base: baseStats.range, max: 120, unit: 'm' },
+    { label: 'Recoil Ctrl', val: stats.recoilControl, base: baseStats.recoilControl, max: 100, unit: '' },
+    {
+      label: 'ADS Speed',
+      val: 480 - stats.adsTimeMs,
+      base: 480 - baseStats.adsTimeMs,
+      max: 400,
+      unit: 'ms',
+      displayVal: `${Math.round(stats.adsTimeMs)}ms`,
+      displayDelta: adsDeltaMs !== 0 ? `${adsDeltaMs > 0 ? '+' : ''}${adsDeltaMs}ms` : '',
+      invertDelta: true,
+    },
+    { label: 'Mobility', val: stats.mobility, base: baseStats.mobility, max: 100, unit: '' },
+    { label: 'Magazine', val: stats.magSize, base: baseStats.magSize, max: 110, unit: '' },
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="gunsmith-dialog-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+    >
       <div className="w-[min(1180px,96vw)] h-[min(760px,92vh)] bg-[#0A0E14] border border-white/15 flex flex-col clip-tac overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-3.5 border-b border-white/12">
-          <div className="flex items-center gap-6">
-            <h2 className="font-display text-3xl font-bold tracking-wider text-white uppercase">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 border-b border-white/12">
+          <div className="flex flex-wrap items-center gap-4">
+            <h2
+              id="gunsmith-dialog-title"
+              className="font-display text-3xl font-bold tracking-wider text-white uppercase"
+            >
               Gunsmith
             </h2>
             <div className="flex items-center gap-1.5">
@@ -107,7 +199,7 @@ export function GunsmithModal({
                   type="button"
                   onClick={() => onSelectSlot(idx)}
                   className={`px-3 py-1.5 text-xs font-display font-bold tracking-wider uppercase border cursor-pointer transition-colors ${
-                    idx === activeIndex
+                    idx === safeIndex
                       ? 'bg-amber-500 text-slate-950 border-amber-300'
                       : 'bg-slate-900/70 text-slate-300 border-white/10 hover:border-white/30'
                   }`}
@@ -116,6 +208,28 @@ export function GunsmithModal({
                 </button>
               ))}
             </div>
+            <input
+              type="text"
+              aria-label="Rename active loadout"
+              maxLength={18}
+              value={slot.name}
+              onChange={(e) =>
+                onUpdateLoadout(safeIndex, {
+                  ...slot,
+                  name: e.target.value,
+                })
+              }
+              onBlur={(e) => {
+                const trimmed = e.target.value.trim();
+                if (!trimmed) {
+                  onUpdateLoadout(safeIndex, {
+                    ...slot,
+                    name: `LOADOUT ${safeIndex + 1}`,
+                  });
+                }
+              }}
+              className="bg-slate-900/80 border border-white/12 px-2.5 py-1 text-xs font-mono-num text-slate-200 w-36 focus:outline-none focus:border-amber-400"
+            />
           </div>
 
           <div className="flex items-center gap-3">
@@ -183,7 +297,8 @@ export function GunsmithModal({
                               : 'text-slate-200'
                         }
                       >
-                        {Math.round(row.val)}
+                        {row.displayVal ?? `${Math.round(row.val)}${row.unit}`}
+                        {row.displayDelta ? ` (${row.displayDelta})` : ''}
                       </span>
                     </div>
                     <div className="h-1.5 bg-slate-800 relative overflow-hidden">
@@ -203,81 +318,69 @@ export function GunsmithModal({
               })}
             </div>
 
-            {/* Live DPS / TTK / Falloff Curve */}
-            {(() => {
-              const cmp = computeWeaponComparisonDelta(
-                weaponDef,
-                slot.attachments,
-                slot.perks.includes('rapid_rig')
-              );
-              const curve = sampleFalloffCurve(weaponDef, stats, 80, 10);
-              const maxDmg = Math.max(10, ...curve.map((p) => p.damage));
-              const pts = curve
-                .map((p, idx) => {
-                  const x = (idx / Math.max(1, curve.length - 1)) * 220;
-                  const y = 42 - (p.damage / maxDmg) * 34;
-                  return `${x.toFixed(1)},${y.toFixed(1)}`;
-                })
-                .join(' ');
-              const dpsDelta = cmp.dps - cmp.baseDps;
-              const ttkDelta = cmp.ttkMs - cmp.baseTtkMs;
-              return (
-                <div className="border-t border-white/10 pt-2.5 grid grid-cols-[1fr_228px] gap-4 items-center">
-                  <div className="grid grid-cols-3 gap-2 font-mono-num text-[11px]">
-                    <div>
-                      <div className="text-[10px] text-slate-400 uppercase">DPS</div>
-                      <div className="text-white font-semibold">
-                        {cmp.dps}{' '}
-                        {dpsDelta !== 0 && (
-                          <span className={dpsDelta > 0 ? 'text-cyan-300' : 'text-red-400'}>
-                            ({dpsDelta > 0 ? '+' : ''}
-                            {dpsDelta})
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-400 uppercase">TTK 100</div>
-                      <div className="text-white font-semibold">
-                        {cmp.ttkMs}ms{' '}
-                        {ttkDelta !== 0 && (
-                          <span className={ttkDelta < 0 ? 'text-cyan-300' : 'text-red-400'}>
-                            ({ttkDelta > 0 ? '+' : ''}
-                            {ttkDelta})
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-400 uppercase">ADS / RLD</div>
-                      <div className="text-white font-semibold">
-                        {Math.round(stats.adsTimeMs)}ms / {stats.reloadTimeSec.toFixed(1)}s
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex justify-between font-mono-num text-[9px] text-slate-400 uppercase">
-                      <span>0m · {curve[0]?.damage ?? 0}</span>
-                      <span>Falloff Curve</span>
-                      <span>80m · {curve[curve.length - 1]?.damage ?? 0}</span>
-                    </div>
-                    <svg
-                      viewBox="0 0 220 46"
-                      className="w-full h-11 bg-slate-900/80 border border-white/10"
-                      preserveAspectRatio="none"
-                    >
-                      <line x1="0" y1="24" x2="220" y2="24" stroke="rgba(255,255,255,0.08)" strokeDasharray="3 3" />
-                      <polyline
-                        fill="none"
-                        stroke="#22d3ee"
-                        strokeWidth="2"
-                        points={pts}
-                      />
-                    </svg>
+            {/* Live DPS / TTK / Falloff Curve (with base curve overlay) */}
+            <div className="border-t border-white/10 pt-2.5 grid grid-cols-[1fr_228px] gap-4 items-center">
+              <div className="grid grid-cols-3 gap-2 font-mono-num text-[11px]">
+                <div>
+                  <div className="text-[10px] text-slate-400 uppercase">DPS</div>
+                  <div className="text-white font-semibold">
+                    {cmp.dps}{' '}
+                    {dpsDelta !== 0 && (
+                      <span className={dpsDelta > 0 ? 'text-cyan-300' : 'text-red-400'}>
+                        ({dpsDelta > 0 ? '+' : ''}
+                        {dpsDelta})
+                      </span>
+                    )}
                   </div>
                 </div>
-              );
-            })()}
+                <div>
+                  <div className="text-[10px] text-slate-400 uppercase">TTK 100</div>
+                  <div className="text-white font-semibold">
+                    {cmp.ttkMs}ms{' '}
+                    {ttkDelta !== 0 && (
+                      <span className={ttkDelta < 0 ? 'text-cyan-300' : 'text-red-400'}>
+                        ({ttkDelta > 0 ? '+' : ''}
+                        {ttkDelta})
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-400 uppercase">ADS / RLD</div>
+                  <div className="text-white font-semibold">
+                    {Math.round(stats.adsTimeMs)}ms / {stats.reloadTimeSec.toFixed(1)}s
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <div className="flex justify-between font-mono-num text-[9px] text-slate-400 uppercase">
+                  <span>0m · {curve[0]?.damage ?? 0}</span>
+                  <span>Falloff (Base/Mod)</span>
+                  <span>80m · {curve[curve.length - 1]?.damage ?? 0}</span>
+                </div>
+                <svg
+                  viewBox="0 0 220 46"
+                  className="w-full h-12 bg-slate-900/80 border border-white/10"
+                  role="img"
+                  aria-label="Damage falloff curve comparing base and modified weapon"
+                >
+                  <line x1="0" y1="24" x2="220" y2="24" stroke="rgba(255,255,255,0.08)" strokeDasharray="3 3" />
+                  <polyline
+                    fill="none"
+                    stroke="rgba(148,163,184,0.6)"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 3"
+                    points={basePts}
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="#22d3ee"
+                    strokeWidth="2"
+                    points={modPts}
+                  />
+                </svg>
+              </div>
+            </div>
           </div>
 
           {/* Right: Customization Tabs */}
@@ -309,18 +412,7 @@ export function GunsmithModal({
                       <button
                         key={wid}
                         type="button"
-                        onClick={() =>
-                          onUpdateLoadout(activeIndex, {
-                            ...slot,
-                            primaryWeapon: wid,
-                            attachments: {
-                              ...slot.attachments,
-                              optic: w.allowedOptics.includes(slot.attachments.optic)
-                                ? slot.attachments.optic
-                                : 'iron',
-                            },
-                          })
-                        }
+                        onClick={() => selectWeapon(wid)}
                         className={`text-left px-4 py-3 border flex items-center justify-between transition-colors cursor-pointer ${
                           selected
                             ? 'bg-amber-500/18 border-amber-400 text-white'
@@ -478,38 +570,48 @@ export function GunsmithModal({
                     const camo = CAMOS[cid];
                     const unlocked = isCamoUnlocked(cid, killsForWeapon);
                     const active = slot.camo === cid;
+                    const progressPct =
+                      camo.unlockKills > 0
+                        ? Math.max(0, Math.min(100, (killsForWeapon / camo.unlockKills) * 100))
+                        : 100;
                     return (
                       <button
                         key={cid}
                         type="button"
                         disabled={!unlocked}
-                        onClick={() => onUpdateLoadout(activeIndex, { ...slot, camo: cid })}
+                        onClick={() => onUpdateLoadout(safeIndex, { ...slot, camo: cid })}
                         className={`text-left p-3 border transition-colors ${
                           active
                             ? 'border-amber-400 bg-amber-500/15'
                             : unlocked
                               ? 'border-white/12 bg-slate-900/60 hover:border-white/30 cursor-pointer'
-                              : 'border-white/5 bg-slate-950/60 opacity-55 cursor-not-allowed'
+                              : 'border-white/5 bg-slate-950/60 opacity-65 cursor-not-allowed'
                         }`}
                       >
                         <div className="flex items-center gap-3 mb-2">
                           <div
-                            className="w-10 h-10 border border-white/20"
+                            className="w-10 h-10 border border-white/20 shrink-0"
                             style={{
                               background: `linear-gradient(135deg, ${camo.primaryHex} 0%, ${camo.secondaryHex} 60%, ${camo.accentHex} 100%)`,
                             }}
                           />
-                          <div>
-                            <div className="font-display text-lg font-bold text-white leading-none">
+                          <div className="min-w-0">
+                            <div className="font-display text-lg font-bold text-white leading-none truncate">
                               {camo.name}
                             </div>
                             <div className="text-[11px] font-mono-num text-slate-400 mt-1 flex items-center gap-1">
-                              {!unlocked && <Lock className="w-3 h-3" />}
+                              {!unlocked && <Lock className="w-3 h-3 shrink-0" />}
                               {unlocked
                                 ? 'UNLOCKED'
                                 : `${killsForWeapon}/${camo.unlockKills} KILLS`}
                             </div>
                           </div>
+                        </div>
+                        <div className="h-1 bg-slate-800 overflow-hidden">
+                          <div
+                            className={unlocked ? 'h-full bg-cyan-400' : 'h-full bg-amber-400'}
+                            style={{ width: `${progressPct}%` }}
+                          />
                         </div>
                       </button>
                     );
@@ -559,7 +661,7 @@ export function GunsmithModal({
                         <button
                           key={tac}
                           type="button"
-                          onClick={() => onUpdateLoadout(activeIndex, { ...slot, tactical: tac })}
+                          onClick={() => onUpdateLoadout(safeIndex, { ...slot, tactical: tac })}
                           className={`text-left p-2.5 border cursor-pointer ${
                             slot.tactical === tac
                               ? 'bg-amber-500/20 border-amber-400 text-white'

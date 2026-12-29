@@ -16,6 +16,7 @@ interface SettingsModalProps {
   visible: boolean;
   settings: UserSettings;
   onChange: (next: UserSettings) => void;
+  onResetAllSettings?: () => void;
   onClose: () => void;
 }
 
@@ -23,28 +24,72 @@ type SettingsTab = 'controls' | 'display' | 'audio' | 'keybinds';
 
 const CROSSHAIR_COLORS = ['#f8fafc', '#22d3ee', '#f59e0b', '#4ade80', '#fb7185'];
 
-export function SettingsModal({ visible, settings, onChange, onClose }: SettingsModalProps) {
+const BLOCKED_REBIND_CODES = new Set([
+  'ShiftLeft',
+  'ShiftRight',
+  'ControlLeft',
+  'ControlRight',
+  'AltLeft',
+  'AltRight',
+  'MetaLeft',
+  'MetaRight',
+  'Tab',
+  'F5',
+  'F11',
+  'F12',
+]);
+
+export function SettingsModal({
+  visible,
+  settings,
+  onChange,
+  onResetAllSettings,
+  onClose,
+}: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('controls');
   const [rebindingAction, setRebindingAction] = useState<KeybindAction | null>(null);
+  const [rebindNotice, setRebindNotice] = useState<string | null>(null);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
 
   useEffect(() => {
-    if (!rebindingAction || !visible) return;
+    if (!visible) {
+      setRebindingAction(null);
+      setRebindNotice(null);
+      setConfirmResetAll(false);
+      return;
+    }
+
     const onKey = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.code === 'Escape') {
+      if (rebindingAction) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.code === 'Escape') {
+          setRebindingAction(null);
+          setRebindNotice(null);
+          return;
+        }
+        if (BLOCKED_REBIND_CODES.has(e.code)) {
+          setRebindNotice(`"${formatKeyCode(e.code)}" is reserved — choose another key.`);
+          return;
+        }
+        setRebindNotice(null);
+        onChange({
+          ...settings,
+          keybinds: { ...settings.keybinds, [rebindingAction]: e.code },
+        });
         setRebindingAction(null);
         return;
       }
-      onChange({
-        ...settings,
-        keybinds: { ...settings.keybinds, [rebindingAction]: e.code },
-      });
-      setRebindingAction(null);
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
     };
+
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [rebindingAction, visible, settings, onChange]);
+  }, [rebindingAction, visible, settings, onChange, onClose]);
 
   if (!visible) return null;
 
@@ -56,20 +101,64 @@ export function SettingsModal({ visible, settings, onChange, onClose }: Settings
   const conflicts = findKeybindConflicts(mergedBinds);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-dialog-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+    >
       <div className="w-[min(700px,95vw)] bg-[#0A0E14] border border-white/15 clip-tac overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/12">
-          <h2 className="font-display text-3xl font-bold tracking-wider text-white uppercase">
+          <h2
+            id="settings-dialog-title"
+            className="font-display text-3xl font-bold tracking-wider text-white uppercase"
+          >
             Settings
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Settings"
-            className="p-1.5 text-slate-400 hover:text-white border border-white/10 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onResetAllSettings && (
+              <>
+                {confirmResetAll && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetAll(false)}
+                    className="px-2.5 py-1 text-[11px] font-mono-num text-slate-300 border border-white/15 uppercase cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirmResetAll) {
+                      setConfirmResetAll(false);
+                      onResetAllSettings();
+                    } else {
+                      setConfirmResetAll(true);
+                    }
+                  }}
+                  className={`px-3 py-1 text-[11px] font-mono-num border uppercase cursor-pointer ${
+                    confirmResetAll
+                      ? 'bg-red-600/85 border-red-300 text-white'
+                      : 'text-red-400 border-red-500/35 hover:bg-red-950/60'
+                  }`}
+                >
+                  {confirmResetAll ? 'Confirm Reset All' : 'Reset All'}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Settings"
+              className="p-1.5 text-slate-400 hover:text-white border border-white/10 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Section Tabs */}
@@ -81,6 +170,7 @@ export function SettingsModal({ visible, settings, onChange, onClose }: Settings
               onClick={() => {
                 setTab(t);
                 setRebindingAction(null);
+                setRebindNotice(null);
               }}
               className={`py-2.5 text-xs font-display font-bold tracking-widest uppercase border-b-2 cursor-pointer ${
                 tab === t
@@ -272,7 +362,7 @@ export function SettingsModal({ visible, settings, onChange, onClose }: Settings
                 </label>
               </div>
 
-              {/* Crosshair Customization */}
+              {/* Crosshair Customization + Live Preview */}
               <div className="border-t border-white/10 pt-4 flex flex-col gap-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono-num text-amber-400 uppercase tracking-widest">
@@ -286,75 +376,150 @@ export function SettingsModal({ visible, settings, onChange, onClose }: Settings
                     Reset Crosshair
                   </button>
                 </div>
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex gap-1.5">
-                    {(['classic', 'dot', 't_shape', 'dynamic'] as CrosshairStyle[]).map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => set('crosshair', { ...settings.crosshair, style: st })}
-                        className={`px-2.5 py-1 text-[11px] font-mono-num uppercase border cursor-pointer ${
-                          settings.crosshair.style === st
-                            ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-bold'
-                            : 'bg-slate-900 text-slate-300 border-white/10'
-                        }`}
-                      >
-                        {st.replace('_', ' ')}
-                      </button>
-                    ))}
+
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-4 items-center">
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex gap-1.5 flex-wrap">
+                        {(['classic', 'dot', 't_shape', 'dynamic'] as CrosshairStyle[]).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => set('crosshair', { ...settings.crosshair, style: st })}
+                            className={`px-2.5 py-1 text-[11px] font-mono-num uppercase border cursor-pointer ${
+                              settings.crosshair.style === st
+                                ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-bold'
+                                : 'bg-slate-900 text-slate-300 border-white/10'
+                            }`}
+                          >
+                            {st.replace('_', ' ')}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-1.5">
+                        {CROSSHAIR_COLORS.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Crosshair color ${hex}`}
+                            onClick={() => set('crosshair', { ...settings.crosshair, color: hex })}
+                            className={`w-6 h-6 border-2 cursor-pointer ${
+                              settings.crosshair.color === hex ? 'border-white scale-110' : 'border-white/20'
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-3">
+                      <label className="flex flex-col gap-1 text-[11px] font-mono-num text-slate-400">
+                        <span>Gap: {settings.crosshair.gap}px</span>
+                        <input
+                          type="range"
+                          min={2}
+                          max={16}
+                          step={1}
+                          value={settings.crosshair.gap}
+                          onChange={(e) => set('crosshair', { ...settings.crosshair, gap: Number(e.target.value) })}
+                          className="accent-cyan-400"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[11px] font-mono-num text-slate-400">
+                        <span>Width: {settings.crosshair.thickness}px</span>
+                        <input
+                          type="range"
+                          min={1}
+                          max={4}
+                          step={1}
+                          value={settings.crosshair.thickness}
+                          onChange={(e) => set('crosshair', { ...settings.crosshair, thickness: Number(e.target.value) })}
+                          className="accent-cyan-400"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[11px] font-mono-num text-slate-400">
+                        <span>Alpha: {Math.round(settings.crosshair.opacity * 100)}%</span>
+                        <input
+                          type="range"
+                          min={0.25}
+                          max={1}
+                          step={0.05}
+                          value={settings.crosshair.opacity}
+                          onChange={(e) => set('crosshair', { ...settings.crosshair, opacity: Number(e.target.value) })}
+                          className="accent-cyan-400"
+                        />
+                      </label>
+                    </div>
                   </div>
-                  <div className="flex gap-1.5">
-                    {CROSSHAIR_COLORS.map((hex) => (
-                      <button
-                        key={hex}
-                        type="button"
-                        aria-label={`Crosshair color ${hex}`}
-                        onClick={() => set('crosshair', { ...settings.crosshair, color: hex })}
-                        className={`w-6 h-6 border-2 cursor-pointer ${
-                          settings.crosshair.color === hex ? 'border-white scale-110' : 'border-white/20'
-                        }`}
-                        style={{ backgroundColor: hex }}
+
+                  {/* Live Crosshair Preview Box */}
+                  <div
+                    aria-label="Live crosshair preview"
+                    className="h-24 w-full border border-white/15 relative overflow-hidden flex items-center justify-center"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, #1f2937 0%, #374151 48%, #64748b 52%, #0f172a 100%)',
+                    }}
+                  >
+                    <div
+                      className="relative flex items-center justify-center"
+                      style={{ opacity: settings.crosshair.opacity }}
+                    >
+                      <div
+                        className="rounded-full"
+                        style={{
+                          width: `${Math.max(2, settings.crosshair.thickness + 1)}px`,
+                          height: `${Math.max(2, settings.crosshair.thickness + 1)}px`,
+                          backgroundColor: settings.crosshair.color,
+                          boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
+                        }}
                       />
-                    ))}
+                      {settings.crosshair.style !== 'dot' && (
+                        <>
+                          {settings.crosshair.style !== 't_shape' && (
+                            <div
+                              className="absolute left-1/2 h-2.5 -translate-x-1/2"
+                              style={{
+                                bottom: `${settings.crosshair.gap}px`,
+                                width: `${settings.crosshair.thickness}px`,
+                                backgroundColor: settings.crosshair.color,
+                                boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
+                              }}
+                            />
+                          )}
+                          <div
+                            className="absolute left-1/2 h-2.5 -translate-x-1/2"
+                            style={{
+                              top: `${settings.crosshair.gap}px`,
+                              width: `${settings.crosshair.thickness}px`,
+                              backgroundColor: settings.crosshair.color,
+                              boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
+                            }}
+                          />
+                          <div
+                            className="absolute top-1/2 w-2.5 -translate-y-1/2"
+                            style={{
+                              right: `${settings.crosshair.gap}px`,
+                              height: `${settings.crosshair.thickness}px`,
+                              backgroundColor: settings.crosshair.color,
+                              boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
+                            }}
+                          />
+                          <div
+                            className="absolute top-1/2 w-2.5 -translate-y-1/2"
+                            style={{
+                              left: `${settings.crosshair.gap}px`,
+                              height: `${settings.crosshair.thickness}px`,
+                              backgroundColor: settings.crosshair.color,
+                              boxShadow: '0 0 2px 1px rgba(0,0,0,0.85)',
+                            }}
+                          />
+                        </>
+                      )}
+                    </div>
+                    <span className="absolute bottom-1 right-1.5 font-mono-num text-[9px] text-white/60 uppercase">
+                      Preview
+                    </span>
                   </div>
-                </div>
-                <div className="grid grid-cols-3 gap-3">
-                  <label className="flex flex-col gap-1 text-[11px] font-mono-num text-slate-400">
-                    <span>Gap: {settings.crosshair.gap}px</span>
-                    <input
-                      type="range"
-                      min={2}
-                      max={16}
-                      step={1}
-                      value={settings.crosshair.gap}
-                      onChange={(e) => set('crosshair', { ...settings.crosshair, gap: Number(e.target.value) })}
-                      className="accent-cyan-400"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1 text-[11px] font-mono-num text-slate-400">
-                    <span>Width: {settings.crosshair.thickness}px</span>
-                    <input
-                      type="range"
-                      min={1}
-                      max={4}
-                      step={1}
-                      value={settings.crosshair.thickness}
-                      onChange={(e) => set('crosshair', { ...settings.crosshair, thickness: Number(e.target.value) })}
-                      className="accent-cyan-400"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1 text-[11px] font-mono-num text-slate-400">
-                    <span>Alpha: {Math.round(settings.crosshair.opacity * 100)}%</span>
-                    <input
-                      type="range"
-                      min={0.25}
-                      max={1}
-                      step={0.05}
-                      value={settings.crosshair.opacity}
-                      onChange={(e) => set('crosshair', { ...settings.crosshair, opacity: Number(e.target.value) })}
-                      className="accent-cyan-400"
-                    />
-                  </label>
                 </div>
               </div>
 
@@ -415,7 +580,7 @@ export function SettingsModal({ visible, settings, onChange, onClose }: Settings
 
           {tab === 'keybinds' && (
             <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[11px] font-mono-num text-slate-400">
                   Click any key button and press a new key. Press Esc to cancel.
                 </span>
@@ -423,6 +588,7 @@ export function SettingsModal({ visible, settings, onChange, onClose }: Settings
                   type="button"
                   onClick={() => {
                     setRebindingAction(null);
+                    setRebindNotice(null);
                     set('keybinds', { ...DEFAULT_KEYBINDS });
                   }}
                   className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono-num text-amber-400 border border-amber-500/40 hover:bg-amber-500/15 cursor-pointer"
@@ -431,31 +597,51 @@ export function SettingsModal({ visible, settings, onChange, onClose }: Settings
                   Reset Defaults
                 </button>
               </div>
+              {rebindNotice && (
+                <div className="px-3 py-1.5 text-[11px] font-mono-num text-amber-300 bg-amber-500/10 border border-amber-400/40">
+                  {rebindNotice}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {(Object.keys(KEYBIND_LABELS) as KeybindAction[]).map((action) => {
                   const active = rebindingAction === action;
-                  const hasConflict = Boolean(conflicts[action]?.length);
+                  const conflictList = conflicts[action] ?? [];
+                  const hasConflict = conflictList.length > 0;
+                  const conflictTooltip = hasConflict
+                    ? `Conflicts with: ${conflictList.map((c) => KEYBIND_LABELS[c]).join(', ')}`
+                    : undefined;
                   return (
                     <div
                       key={action}
-                      className={`flex items-center justify-between px-3 py-1.5 bg-slate-900/70 border ${
+                      title={conflictTooltip}
+                      className={`flex flex-col px-3 py-1.5 bg-slate-900/70 border ${
                         hasConflict ? 'border-red-500/60' : 'border-white/10'
                       }`}
                     >
-                      <span className="text-xs text-slate-300">{KEYBIND_LABELS[action]}</span>
-                      <button
-                        type="button"
-                        onClick={() => setRebindingAction(active ? null : action)}
-                        className={`px-2.5 py-0.5 text-[11px] font-mono-num border min-w-[78px] text-center cursor-pointer ${
-                          active
-                            ? 'bg-amber-500 text-slate-950 border-amber-300 font-bold'
-                            : hasConflict
-                              ? 'bg-red-950 text-red-300 border-red-400/60'
-                              : 'bg-slate-950 text-cyan-300 border-white/15 hover:border-amber-400/60'
-                        }`}
-                      >
-                        {active ? 'PRESS KEY...' : formatKeyCode(mergedBinds[action])}
-                      </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-300">{KEYBIND_LABELS[action]}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRebindNotice(null);
+                            setRebindingAction(active ? null : action);
+                          }}
+                          className={`px-2.5 py-0.5 text-[11px] font-mono-num border min-w-[78px] text-center cursor-pointer ${
+                            active
+                              ? 'bg-amber-500 text-slate-950 border-amber-300 font-bold'
+                              : hasConflict
+                                ? 'bg-red-950 text-red-300 border-red-400/60'
+                                : 'bg-slate-950 text-cyan-300 border-white/15 hover:border-amber-400/60'
+                          }`}
+                        >
+                          {active ? 'PRESS KEY...' : formatKeyCode(mergedBinds[action])}
+                        </button>
+                      </div>
+                      {hasConflict && (
+                        <span className="text-[10px] font-mono-num text-red-400 mt-0.5 truncate">
+                          Conflicts: {conflictList.map((c) => KEYBIND_LABELS[c]).join(', ')}
+                        </span>
+                      )}
                     </div>
                   );
                 })}

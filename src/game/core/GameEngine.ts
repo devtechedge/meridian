@@ -84,6 +84,7 @@ import { KillcamBuffer } from './KillcamBuffer';
 import { ParticlePool } from './ParticlePool';
 import {
   boxDefToAABB,
+  canStand,
   chooseBestSpawn,
   classifyHitZone,
   destructibleToAABB,
@@ -93,6 +94,7 @@ import {
   hasLineOfSight,
   raycastWorld,
   resolvePlayerPhysics,
+  sampleFloorHeight,
 } from './Physics';
 
 interface CombatActor {
@@ -1089,6 +1091,9 @@ export class GameEngine {
 
   private loadMapGeometry(mapDef: MapDefinition): void {
     this.currentMapDef = mapDef;
+    this.particles.setFloorLookup((x, z, y) =>
+      sampleFloorHeight(x, z, y, this.colliders, mapDef.hasWaterPit ? mapDef.waterPitBounds : undefined)
+    );
     this.scene.background = new THREE.Color(mapDef.fogHex);
     this.scene.fog = new THREE.FogExp2(mapDef.fogHex, mapDef.fogDensity);
 
@@ -2025,20 +2030,22 @@ export class GameEngine {
         this.interactMarkers.push(plaque);
       }
       // Mystery Relay Weapon Crate
-      const crate = new THREE.Group();
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(1.7, 0.9, 0.95),
-        new THREE.MeshStandardMaterial({ color: 0x1b3a4b, emissive: 0x0e7490, emissiveIntensity: 0.55, roughness: 0.4, metalness: 0.65 })
-      );
-      box.position.y = 0.45;
-      const beam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.3, 14, 8, 1, true),
-        new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide })
-      );
-      beam.position.y = 7.4;
-      crate.add(box, beam);
-      crate.position.set(mapDef.mysteryCratePos.x, mapDef.mysteryCratePos.y, mapDef.mysteryCratePos.z);
-      this.mapGroup.add(crate);
+      if (mapDef.mysteryCratePos) {
+        const crate = new THREE.Group();
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(1.7, 0.9, 0.95),
+          new THREE.MeshStandardMaterial({ color: 0x1b3a4b, emissive: 0x0e7490, emissiveIntensity: 0.55, roughness: 0.4, metalness: 0.65 })
+        );
+        box.position.y = 0.45;
+        const beam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.3, 14, 8, 1, true),
+          new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide })
+        );
+        beam.position.y = 7.4;
+        crate.add(box, beam);
+        crate.position.set(mapDef.mysteryCratePos.x, mapDef.mysteryCratePos.y, mapDef.mysteryCratePos.z);
+        this.mapGroup.add(crate);
+      }
 
       // Perk Terminals
       for (const pt of mapDef.perkTerminals) {
@@ -2679,7 +2686,11 @@ export class GameEngine {
       p.vel.x = this.slideDir.x * slideSpd;
       p.vel.z = this.slideDir.z * slideSpd;
       if (this.slideTimer <= 0) {
-        p.stance = this.keys.has('KeyC') || this.keys.has('ControlLeft') ? 'crouch' : 'stand';
+        const wantsCrouch = this.keys.has('KeyC') || this.keys.has('ControlLeft');
+        p.stance =
+          wantsCrouch || !canStand(p.pos, 0.38, getStanceHeight('stand'), this.colliders)
+            ? 'crouch'
+            : 'stand';
       }
     } else {
       const accel = wishLen > 0 ? 15 : 13;
@@ -2697,7 +2708,8 @@ export class GameEngine {
       height,
       dt,
       this.colliders,
-      this.currentMapDef.bounds
+      this.currentMapDef.bounds,
+      this.currentMapDef.hasWaterPit ? this.currentMapDef.waterPitBounds : undefined
     );
     const prevVy = p.vy;
     p.pos.x = moveRes.x;
@@ -2849,6 +2861,8 @@ export class GameEngine {
       colliders: this.colliders,
       holdingBreath,
       isSniperScoped: isSnipScoped,
+      crouching: p.stance === 'crouch' || p.stance === 'prone' || p.stance === 'slide',
+      shakeScale: this.settings.screenShakeScale,
     });
 
     // Update 3D spatial audio listener, acoustic environment reverb, and low-HP heartbeat stress
@@ -3350,12 +3364,20 @@ export class GameEngine {
       const center = { x: dest.x, y: dest.y + dest.h * 0.5, z: dest.z };
       if (dest.kind === 'glass') {
         this.sound.playGlassShatter();
-        this.particles.spawnImpact(center, { x: 0, y: 1, z: 0 }, 'glass', 14);
+        this.particles.clearDecalsInBox(
+          dest.aabb.minX,
+          dest.aabb.maxX,
+          dest.aabb.minY,
+          dest.aabb.maxY,
+          dest.aabb.minZ,
+          dest.aabb.maxZ
+        );
+        this.particles.spawnImpact(center, { x: 0, y: 1, z: 0 }, 'glass', 14, false);
       } else if (dest.kind === 'crate') {
         this.particles.spawnImpact(center, { x: 0, y: 1, z: 0 }, 'wood', 14);
       } else if (dest.kind === 'conduit') {
-        this.sound.playExplosion(0.6);
-        this.particles.spawnExplosion(center, 3.2);
+        this.sound.playExplosion(0.6, center);
+        this.particles.spawnExplosion(center, 3.2, false);
         this.particles.spawnSmokeCloud(center, 7);
       } else {
         this.particles.spawnImpact(center, { x: 0, y: 1, z: 0 }, 'concrete', 12);
@@ -3583,7 +3605,7 @@ export class GameEngine {
       .filter((a) => a.alive && a.faction !== actor.faction)
       .map((a) => a.pos);
     const candidates = actor.faction === 'helio' ? this.currentMapDef.spawnsHelio : this.currentMapDef.spawnsBrine;
-    const sp = chooseBestSpawn(candidates, enemyPositions);
+    const sp = chooseBestSpawn(candidates, enemyPositions, this.colliders);
     actor.pos = { x: sp.x, y: sp.y, z: sp.z };
     actor.vel = { x: 0, y: 0, z: 0 };
     actor.vy = 0;
@@ -3758,7 +3780,18 @@ export class GameEngine {
         moveZ -= (dz / distToTarget) * diff.strafeSpeed * 0.65;
       }
 
-      const res = resolvePlayerPhysics(bot.pos, bot.vy, moveX * dt, moveZ * dt, 0.38, getStanceHeight(bot.stance), dt, this.colliders, this.currentMapDef.bounds);
+      const res = resolvePlayerPhysics(
+        bot.pos,
+        bot.vy,
+        moveX * dt,
+        moveZ * dt,
+        0.38,
+        getStanceHeight(bot.stance),
+        dt,
+        this.colliders,
+        this.currentMapDef.bounds,
+        this.currentMapDef.hasWaterPit ? this.currentMapDef.waterPitBounds : undefined
+      );
       bot.pos = { x: res.x, y: res.y, z: res.z };
       bot.vy = res.vy;
       bot.burstBloom = Math.max(0, bot.burstBloom - dt * 1.8);
@@ -3806,7 +3839,18 @@ export class GameEngine {
           bot.yaw += yd * Math.min(1, 6 * dt);
           const vx = (dx / dist) * speed;
           const vz = (dz / dist) * speed;
-          const res = resolvePlayerPhysics(bot.pos, bot.vy, vx * dt, vz * dt, 0.38, 1.78, dt, this.colliders, this.currentMapDef.bounds);
+          const res = resolvePlayerPhysics(
+            bot.pos,
+            bot.vy,
+            vx * dt,
+            vz * dt,
+            0.38,
+            1.78,
+            dt,
+            this.colliders,
+            this.currentMapDef.bounds,
+            this.currentMapDef.hasWaterPit ? this.currentMapDef.waterPitBounds : undefined
+          );
           bot.pos = { x: res.x, y: res.y, z: res.z };
           bot.vy = res.vy;
           bot.gaitPhase += speed * dt * 1.45;
@@ -3926,7 +3970,8 @@ export class GameEngine {
       inf.infectedType === 'crawler' ? 0.85 : 1.78,
       dt,
       this.colliders,
-      this.currentMapDef.bounds
+      this.currentMapDef.bounds,
+      this.currentMapDef.hasWaterPit ? this.currentMapDef.waterPitBounds : undefined
     );
     inf.pos = { x: res.x, y: res.y, z: res.z };
     inf.vy = res.vy;
@@ -4486,7 +4531,7 @@ export class GameEngine {
     }
 
     const mc = this.currentMapDef.mysteryCratePos;
-    if (Math.hypot(p.pos.x - mc.x, p.pos.z - mc.z) < 3.0) {
+    if (mc && this.credits >= 950 && Math.hypot(p.pos.x - mc.x, p.pos.z - mc.z) < 3.0) {
       this.credits -= 950;
       const pick = PRIMARY_WEAPON_IDS[Math.floor(Math.random() * PRIMARY_WEAPON_IDS.length)];
       this.primaryWeaponId = pick;
@@ -4524,7 +4569,7 @@ export class GameEngine {
       }
     }
     const mc = this.currentMapDef.mysteryCratePos;
-    if (Math.hypot(p.pos.x - mc.x, p.pos.z - mc.z) < 3.0) {
+    if (mc && Math.hypot(p.pos.x - mc.x, p.pos.z - mc.z) < 3.0) {
       return { label: `[T] RELAY WEAPON CRATE`, cost: 950, affordable: this.credits >= 950 };
     }
     for (const pt of this.currentMapDef.perkTerminals) {
@@ -4602,12 +4647,15 @@ export class GameEngine {
       } else if (e.code === 'KeyR') {
         this.startReload();
       } else if (e.code === 'Space') {
+        const clearAbove = canStand(p.pos, 0.38, getStanceHeight('stand'), this.colliders);
         if (p.stance === 'slide') {
-          p.stance = 'stand';
-          this.slideTimer = 0;
-          p.vy = 7.8;
+          if (clearAbove) {
+            p.stance = 'stand';
+            this.slideTimer = 0;
+            p.vy = 7.8;
+          }
         } else if (p.stance !== 'stand') {
-          p.stance = 'stand';
+          if (clearAbove) p.stance = 'stand';
         } else if (Math.abs(p.vy) < 0.05) {
           p.vy = 7.6;
         }
@@ -4620,12 +4668,26 @@ export class GameEngine {
           this.sound.playFootstep('concrete', true, this.staticSurgeActive);
           this.sound.playClothRustle(0.08);
         } else {
-          p.stance = p.stance === 'crouch' ? 'stand' : 'crouch';
-          this.sound.playClothRustle(0.035);
+          if (p.stance === 'crouch') {
+            if (canStand(p.pos, 0.38, getStanceHeight('stand'), this.colliders)) {
+              p.stance = 'stand';
+              this.sound.playClothRustle(0.035);
+            }
+          } else {
+            p.stance = 'crouch';
+            this.sound.playClothRustle(0.035);
+          }
         }
       } else if (e.code === 'KeyZ') {
-        p.stance = p.stance === 'prone' ? 'stand' : 'prone';
-        this.sound.playClothRustle(0.055);
+        if (p.stance === 'prone') {
+          if (canStand(p.pos, 0.38, getStanceHeight('stand'), this.colliders)) {
+            p.stance = 'stand';
+            this.sound.playClothRustle(0.055);
+          }
+        } else {
+          p.stance = 'prone';
+          this.sound.playClothRustle(0.055);
+        }
       } else if (e.code === 'Digit1') {
         this.swapWeaponSlot('primary');
       } else if (e.code === 'Digit2') {

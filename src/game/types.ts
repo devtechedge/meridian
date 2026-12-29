@@ -268,7 +268,7 @@ export interface LightAccentDef {
 }
 
 export interface MapDefinition {
-  id: MapId;
+  id: MapId | 'range';
   name: string;
   location: string;
   description: string;
@@ -296,7 +296,7 @@ export interface MapDefinition {
   domFlags: Array<{ id: 'A' | 'B' | 'C'; x: number; y: number; z: number; radius: number }>;
   hardpoints: Array<{ id: string; label: string; x: number; y: number; z: number; radius: number }>;
   wallBuys: WallBuyDef[];
-  mysteryCratePos: Vec3;
+  mysteryCratePos?: Vec3;
   perkTerminals: PerkTerminalDef[];
   accentLights: LightAccentDef[];
   showcaseCamPos: Vec3;
@@ -455,6 +455,9 @@ export interface KillcamHUDState {
   duration: number;
   playbackRate: number;
   canSkip: boolean;
+  killerHp?: number;
+  distanceM?: number;
+  isEnvironmental?: boolean;
 }
 
 export interface RangeStatsHUD {
@@ -468,7 +471,7 @@ export interface RangeStatsHUD {
 
 export interface GameHUDState {
   mode: GameMode;
-  mapId: MapId;
+  mapId: MapId | 'range';
   difficulty: BotDifficulty;
   phase: 'warmup' | 'live' | 'killcam' | 'final_killcam' | 'ended';
   pointerLocked: boolean;

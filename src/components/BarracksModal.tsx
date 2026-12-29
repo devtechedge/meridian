@@ -1,7 +1,9 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { PRIMARY_WEAPON_IDS, WEAPONS, getXpForRank } from '../game/data/weapons';
+import { MAPS } from '../game/data/maps';
+import { CAMOS, PRIMARY_WEAPON_IDS, WEAPONS, getXpForRank } from '../game/data/weapons';
 import { SavedProfile } from '../game/types';
 
 interface BarracksModalProps {
@@ -19,19 +21,55 @@ export function BarracksModal({
   onResetCareer,
   onClose,
 }: BarracksModalProps) {
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  useEffect(() => {
+    if (!visible) {
+      setConfirmReset(false);
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [visible, onClose]);
+
   if (!visible) return null;
 
   const { career } = profile;
-  const kd = career.totalDeaths > 0 ? (career.totalKills / career.totalDeaths).toFixed(2) : career.totalKills.toFixed(2);
+  const kd =
+    career.totalDeaths > 0
+      ? (career.totalKills / career.totalDeaths).toFixed(2)
+      : career.totalKills.toFixed(2);
+  const isMaxRank = career.rank >= 55;
   const rankBase = getXpForRank(career.rank);
   const nextRankXp = getXpForRank(Math.min(55, career.rank + 1));
-  const xpPct = nextRankXp > rankBase ? Math.min(100, ((career.xp - rankBase) / (nextRankXp - rankBase)) * 100) : 100;
+  const xpPct = isMaxRank
+    ? 100
+    : nextRankXp > rankBase
+      ? Math.max(0, Math.min(100, ((career.xp - rankBase) / (nextRankXp - rankBase)) * 100))
+      : 100;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="barracks-dialog-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+    >
       <div className="w-[min(780px,95vw)] bg-[#0A0E14] border border-white/15 clip-tac overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/12">
-          <h2 className="font-display text-3xl font-bold tracking-wider text-white uppercase">
+          <h2
+            id="barracks-dialog-title"
+            className="font-display text-3xl font-bold tracking-wider text-white uppercase"
+          >
             Barracks
           </h2>
           <button
@@ -48,14 +86,26 @@ export function BarracksModal({
           {/* Operator Card */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
             <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-mono-num text-slate-400 uppercase">
+              <label
+                htmlFor="barracks-callsign"
+                className="text-[11px] font-mono-num text-slate-400 uppercase"
+              >
                 Callsign
               </label>
               <input
+                id="barracks-callsign"
                 type="text"
                 maxLength={18}
                 value={profile.callsign}
                 onChange={(e) => onUpdateCallsign(e.target.value.toUpperCase())}
+                onBlur={(e) => {
+                  const trimmed = e.target.value.trim().toUpperCase();
+                  if (!trimmed) {
+                    onUpdateCallsign('OPERATOR');
+                  } else if (trimmed !== profile.callsign) {
+                    onUpdateCallsign(trimmed);
+                  }
+                }}
                 className="bg-slate-900 border border-white/15 px-3 py-1.5 font-display text-2xl font-bold tracking-wider text-white focus:outline-none focus:border-amber-400 w-56"
               />
             </div>
@@ -63,14 +113,14 @@ export function BarracksModal({
             <div className="flex-1 sm:max-w-xs">
               <div className="flex items-baseline justify-between mb-1">
                 <span className="font-display text-2xl font-bold text-amber-400">
-                  RANK {career.rank}
+                  {isMaxRank ? 'MAX RANK 55' : `RANK ${career.rank}`}
                 </span>
                 <span className="font-mono-num text-xs text-slate-400">
-                  {career.xp} / {nextRankXp} XP
+                  {isMaxRank ? `${career.xp.toLocaleString()} XP` : `${career.xp.toLocaleString()} / ${nextRankXp.toLocaleString()} XP`}
                 </span>
               </div>
               <div className="h-2 bg-slate-800 overflow-hidden">
-                <div className="h-full bg-amber-400" style={{ width: `${xpPct}%` }} />
+                <div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${xpPct}%` }} />
               </div>
             </div>
           </div>
@@ -98,7 +148,7 @@ export function BarracksModal({
             ))}
           </div>
 
-          {/* Weapon Mastery */}
+          {/* Weapon Mastery with next camo milestone progress bar */}
           <div>
             <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase mb-2.5">
               Weapon Mastery Kills
@@ -107,20 +157,35 @@ export function BarracksModal({
               {PRIMARY_WEAPON_IDS.map((wid) => {
                 const w = WEAPONS[wid];
                 const kills = career.weaponKills[wid] ?? 0;
+                const camoList = Object.values(CAMOS);
+                const nextCamo = camoList.find((c) => kills < c.unlockKills);
+                const goal = nextCamo ? nextCamo.unlockKills : camoList[camoList.length - 1]?.unlockKills ?? 1;
+                const pct = Math.max(0, Math.min(100, (kills / Math.max(1, goal)) * 100));
                 return (
                   <div
                     key={wid}
-                    className="flex items-center justify-between bg-slate-900/50 border border-white/8 px-3.5 py-2"
+                    className="flex flex-col gap-1.5 bg-slate-900/50 border border-white/8 px-3.5 py-2.5"
                   >
-                    <div>
-                      <span className="font-mono-num text-[11px] text-amber-400 mr-2">
-                        {w.code}
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="font-mono-num text-[11px] text-amber-400 mr-2">
+                          {w.code}
+                        </span>
+                        <span className="font-display text-lg font-bold text-white">{w.name}</span>
+                      </div>
+                      <span className="font-mono-num text-sm text-cyan-300 font-semibold">
+                        {kills}{nextCamo ? ` / ${nextCamo.unlockKills}` : ''}
                       </span>
-                      <span className="font-display text-lg font-bold text-white">{w.name}</span>
                     </div>
-                    <span className="font-mono-num text-sm text-cyan-300 font-semibold">
-                      {kills}
-                    </span>
+                    <div className="h-1 bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full ${nextCamo ? 'bg-amber-400' : 'bg-cyan-400'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="text-[10px] font-mono-num text-slate-400">
+                      {nextCamo ? `Next: ${nextCamo.name}` : 'All Camos Unlocked'}
+                    </div>
                   </div>
                 );
               })}
@@ -135,7 +200,10 @@ export function BarracksModal({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {career.challenges.map((ch) => {
-                  const pct = Math.min(100, Math.round((ch.progress / Math.max(1, ch.goal)) * 100));
+                  const pct = Math.max(
+                    0,
+                    Math.min(100, Math.round((ch.progress / Math.max(1, ch.goal)) * 100))
+                  );
                   return (
                     <div
                       key={ch.id}
@@ -170,11 +238,11 @@ export function BarracksModal({
           )}
 
           {/* Survival Top Runs */}
-          {career.survivalHighScores && career.survivalHighScores.length > 0 && (
-            <div>
-              <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase mb-2.5">
-                Fracture Protocol Top Runs
-              </div>
+          <div>
+            <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase mb-2.5">
+              Fracture Protocol Top Runs
+            </div>
+            {career.survivalHighScores && career.survivalHighScores.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 {career.survivalHighScores.map((run, idx) => (
                   <div
@@ -182,7 +250,7 @@ export function BarracksModal({
                     className="flex items-center justify-between bg-slate-900/50 border border-white/8 px-3.5 py-1.5 text-xs font-mono-num"
                   >
                     <span className="text-slate-300 uppercase">
-                      #{idx + 1} · {run.mapId.replace('_', ' ')}
+                      #{idx + 1} · {MAPS[run.mapId]?.name ?? run.mapId.replace(/_/g, ' ').toUpperCase()}
                     </span>
                     <span className="text-amber-400">WAVE {run.wave}</span>
                     <span className="text-cyan-300">{run.kills} KILLS</span>
@@ -190,20 +258,46 @@ export function BarracksModal({
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+            ) : (
+              <div className="bg-slate-900/40 border border-white/8 px-4 py-3 text-xs font-mono-num text-slate-400">
+                No Fracture Protocol runs recorded yet. Deploy in Fracture mode to set a record.
+              </div>
+            )}
+          </div>
 
-          <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-4">
             <span className="text-[11px] font-mono-num text-slate-500">
               Resets XP, rank, and weapon stats only. Loadouts, callsign, and settings are kept.
             </span>
-            <button
-              type="button"
-              onClick={onResetCareer}
-              className="px-4 py-1.5 text-xs font-mono-num text-red-400 border border-red-500/35 hover:bg-red-950/60 uppercase cursor-pointer shrink-0"
-            >
-              Reset Career Stats
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {confirmReset && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="px-3 py-1.5 text-xs font-mono-num text-slate-300 border border-white/15 hover:text-white uppercase cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirmReset) {
+                    setConfirmReset(false);
+                    onResetCareer();
+                  } else {
+                    setConfirmReset(true);
+                  }
+                }}
+                className={`px-4 py-1.5 text-xs font-mono-num border uppercase cursor-pointer ${
+                  confirmReset
+                    ? 'bg-red-600/85 border-red-300 text-white hover:bg-red-600'
+                    : 'text-red-400 border-red-500/35 hover:bg-red-950/60'
+                }`}
+              >
+                {confirmReset ? 'Confirm Reset' : 'Reset Career Stats'}
+              </button>
+            </div>
           </div>
         </div>
       </div>

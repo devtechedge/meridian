@@ -1,13 +1,34 @@
 import * as THREE from 'three';
 import { AABB, CameraMode, Vec3 } from '../types';
-import { raycastWorld } from './Physics';
+import { RayHitResult, raycastWorld } from './Physics';
 
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _eye = new THREE.Vector3();
 const _desired = new THREE.Vector3();
+const _armDir = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _rayOrigin: Vec3 = { x: 0, y: 0, z: 0 };
+const _rayDir: Vec3 = { x: 0, y: 0, z: 0 };
+const _rayHit: RayHitResult = {
+  distance: 0,
+  exitDistance: 0,
+  point: { x: 0, y: 0, z: 0 },
+  normal: { x: 0, y: 0, z: 0 },
+  aabb: {
+    id: 'scratch',
+    minX: 0,
+    maxX: 0,
+    minY: 0,
+    maxY: 0,
+    minZ: 0,
+    maxZ: 0,
+    material: 'concrete',
+    penetrable: false,
+    active: false,
+  },
+};
 
 export interface CameraRigInput {
   playerPos: Vec3;
@@ -21,6 +42,8 @@ export interface CameraRigInput {
   sprinting: boolean;
   tacSprinting: boolean;
   sliding: boolean;
+  crouching?: boolean;
+  shakeScale?: number;
   baseFov: number;
   opticZoomFov: number;
   speedRatio: number;
@@ -35,8 +58,8 @@ export interface CameraRigInput {
 
 /**
  * Ocular Multi-Angle Rig supporting FPP, Corner Lean, TPP Over-the-Shoulder (with anti-clipping
- * spring-arm raycast), Bodycam mount inertia, sniper breathing ellipse, landing dip compression,
- * Drone/Orbital Strike, and Killcam framing.
+ * spring-arm raycast), Bodycam mount inertia, sniper breathing ellipse, substepped spring damping,
+ * landing dip compression, Drone/Orbital Strike, and Killcam framing.
  */
 export class CameraRig {
   public recoilPitch = 0;
@@ -48,7 +71,9 @@ export class CameraRig {
   public landingDip = 0;
   public landingDipVel = 0;
   public breathPhase = 0;
+  public shakePhase = 0;
   public bodycamRollLag = 0;
+  public slideRoll = 0;
   public trauma = 0;
   public currentLean = 0;
   public currentTppBlend = 0;
@@ -82,10 +107,15 @@ export class CameraRig {
     this.recoilRollVel = 0;
     this.landingDip = 0;
     this.landingDipVel = 0;
+    this.breathPhase = 0;
+    this.shakePhase = 0;
     this.bodycamRollLag = 0;
+    this.slideRoll = 0;
     this.trauma = 0;
     this.currentLean = 0;
     this.currentTppBlend = 0;
+    this.currentShoulder = 1;
+    this.currentFov = 80;
   }
 
   public update(camera: THREE.PerspectiveCamera, input: CameraRigInput): {
@@ -95,64 +125,74 @@ export class CameraRig {
     bobOffset: number;
     landingOffset: number;
   } {
-    const dt = input.dt;
+    // Clamp dt and substep harmonic springs so frame hitches / tab switches never explode
+    const dt = Math.min(0.05, Math.max(0, input.dt));
+    const maxStep = 0.008;
+    const steps = Math.max(1, Math.ceil(dt / maxStep));
+    const subDt = steps > 0 ? dt / steps : 0;
 
-    // 2nd-order damped harmonic springs for recoil recovery & roll twist
     const stiffness = 140;
     const damping = 18.5;
-    const pForce = -this.recoilPitch * stiffness - this.recoilPitchVel * damping;
-    const yForce = -this.recoilYaw * stiffness - this.recoilYawVel * damping;
-    const rForce = -this.recoilRoll * 120 - this.recoilRollVel * 16;
-    this.recoilPitchVel += pForce * dt;
-    this.recoilYawVel += yForce * dt;
-    this.recoilRollVel += rForce * dt;
-    this.recoilPitch += this.recoilPitchVel * dt;
-    this.recoilYaw += this.recoilYawVel * dt;
-    this.recoilRoll += this.recoilRollVel * dt;
+    for (let s = 0; s < steps; s++) {
+      // Semi-implicit Euler spring integration (velocity updated before position)
+      this.recoilPitchVel += (-this.recoilPitch * stiffness - this.recoilPitchVel * damping) * subDt;
+      this.recoilYawVel += (-this.recoilYaw * stiffness - this.recoilYawVel * damping) * subDt;
+      this.recoilRollVel += (-this.recoilRoll * 120 - this.recoilRollVel * 16) * subDt;
+      this.recoilPitch += this.recoilPitchVel * subDt;
+      this.recoilYaw += this.recoilYawVel * subDt;
+      this.recoilRoll += this.recoilRollVel * subDt;
 
-    // Spring-damped landing compression dip
-    const dipForce = -this.landingDip * 115 - this.landingDipVel * 15;
-    this.landingDipVel += dipForce * dt;
-    this.landingDip += this.landingDipVel * dt;
+      this.landingDipVel += (-this.landingDip * 115 - this.landingDipVel * 15) * subDt;
+      this.landingDip += this.landingDipVel * subDt;
+    }
 
-    // Organic breathing / sniper scope figure-8 sway
-    this.breathPhase += dt * (input.holdingBreath ? 0.25 : 1.15);
-    const swayScale = input.isSniperScoped
+    // Organic breathing / sniper scope figure-8 sway (tightened while crouching/prone)
+    const crouchFactor = input.crouching ? 0.58 : 1.0;
+    this.breathPhase += dt * (input.holdingBreath ? 0.25 : input.crouching ? 0.9 : 1.15);
+    const swayScale = (input.isSniperScoped
       ? input.holdingBreath
         ? 0.0005
         : 0.0055
       : input.adsProgress > 0.4
         ? 0.0012
-        : 0.0006;
+        : 0.0006) * crouchFactor;
     const breathPitch = Math.sin(this.breathPhase) * swayScale;
     const breathYaw = Math.sin(this.breathPhase * 0.52) * swayScale * 0.72;
 
-    // Trauma decay
+    // Smooth layered harmonic shake (replaces harsh per-frame white noise)
     this.trauma = Math.max(0, this.trauma - dt * 1.9);
-    const shakeMag = this.trauma * this.trauma;
-    const shakePitch = (Math.random() - 0.5) * 0.03 * shakeMag;
-    const shakeYaw = (Math.random() - 0.5) * 0.025 * shakeMag;
-    const shakeRoll = (Math.random() - 0.5) * 0.038 * shakeMag;
+    this.shakePhase += dt * 34;
+    const userShake = Math.max(0, Math.min(1, input.shakeScale ?? 1));
+    const shakeMag = this.trauma * this.trauma * userShake;
+    const shakePitch = (Math.sin(this.shakePhase * 1.1) * 0.65 + Math.sin(this.shakePhase * 2.7 + 1.3) * 0.35) * 0.018 * shakeMag;
+    const shakeYaw = (Math.sin(this.shakePhase * 0.93 + 2.1) * 0.6 + Math.sin(this.shakePhase * 2.3 + 0.5) * 0.4) * 0.015 * shakeMag;
+    const shakeRoll = (Math.sin(this.shakePhase * 1.37 + 0.7) * 0.7 + Math.sin(this.shakePhase * 3.1) * 0.3) * 0.022 * shakeMag;
 
-    // Smooth lean clamped against walls
+    // Smooth lean clamped against walls (using scratch structs to avoid allocations)
     const leanLambda = 12;
     const maxLean = 0.42;
     let allowedLean = input.leanTarget;
     if (Math.abs(input.leanTarget) > 0.05 && input.mode !== 'DRONE') {
       _right.set(Math.cos(input.yaw), 0, -Math.sin(input.yaw));
-      const hit = raycastWorld(
-        { x: input.playerPos.x, y: input.playerPos.y + input.eyeHeight, z: input.playerPos.z },
-        { x: _right.x * Math.sign(input.leanTarget), y: 0, z: _right.z * Math.sign(input.leanTarget) },
-        maxLean + 0.22,
-        input.colliders
-      );
+      const sign = Math.sign(input.leanTarget);
+      _rayOrigin.x = input.playerPos.x;
+      _rayOrigin.y = input.playerPos.y + input.eyeHeight;
+      _rayOrigin.z = input.playerPos.z;
+      _rayDir.x = _right.x * sign;
+      _rayDir.y = 0;
+      _rayDir.z = _right.z * sign;
+      const hit = raycastWorld(_rayOrigin, _rayDir, maxLean + 0.22, input.colliders, false, _rayHit);
       if (hit) {
         const avail = Math.max(0, (hit.distance - 0.22) / maxLean);
-        allowedLean = Math.sign(input.leanTarget) * Math.min(Math.abs(input.leanTarget), avail);
+        allowedLean = sign * Math.min(Math.abs(input.leanTarget), avail);
       }
     }
     this.currentLean = THREE.MathUtils.damp(this.currentLean, allowedLean, leanLambda, dt);
     this.currentShoulder = THREE.MathUtils.damp(this.currentShoulder, input.shoulderSide, 10, dt);
+
+    // Smooth slide tilt aligned with active lean
+    const targetSlideRoll = input.sliding ? (Math.abs(this.currentLean) > 0.1 ? -Math.sign(this.currentLean) * 0.075 : -0.065) : 0;
+    this.slideRoll = THREE.MathUtils.damp(this.slideRoll, targetSlideRoll, 11, dt);
 
     // Bodycam strap inertia roll lag
     const targetBodyRoll = input.mode === 'BODYCAM'
@@ -195,7 +235,7 @@ export class CameraRig {
       };
     }
 
-    // Standard Yaw/Pitch with recoil + breathing + shake + roll twist
+    // Standard Yaw/Pitch with recoil + breathing + smooth shake + roll twist
     const effYaw = input.yaw + this.recoilYaw + breathYaw + shakeYaw;
     const effPitch = THREE.MathUtils.clamp(
       input.pitch + this.recoilPitch + breathPitch + shakePitch,
@@ -204,7 +244,7 @@ export class CameraRig {
     );
     const leanRoll =
       -this.currentLean * 0.19 +
-      (input.sliding ? -0.07 : 0) +
+      this.slideRoll +
       this.recoilRoll +
       this.bodycamRollLag +
       shakeRoll;
@@ -217,6 +257,7 @@ export class CameraRig {
     const bobAmp =
       input.speedRatio *
       (1 - input.adsProgress * 0.78) *
+      (input.crouching ? 0.65 : 1.0) *
       (input.mode === 'BODYCAM' ? 0.052 : 0.028);
     const bobOffset = Math.sin(input.moveTime * 11) * bobAmp;
     const lateralBob = input.mode === 'BODYCAM' ? Math.cos(input.moveTime * 5.5) * 0.022 * input.speedRatio : 0;
@@ -229,14 +270,13 @@ export class CameraRig {
     );
 
     if (input.mode === 'BODYCAM') {
-      // Chest/shoulder mounted off-axis lens
       _eye.y -= 0.14;
       _eye.addScaledVector(_right, 0.13);
       _eye.addScaledVector(_forward, 0.14);
     }
 
     if (this.currentTppBlend > 0.01) {
-      // Third-person spring-arm over-the-shoulder with wall collision raycast
+      // Third-person spring-arm over-the-shoulder with wall collision raycast (zero heap alloc)
       const dist = THREE.MathUtils.lerp(2.45, 1.38, input.adsProgress) * this.currentTppBlend;
       const latOffset = THREE.MathUtils.lerp(0.68, 0.48, input.adsProgress) * this.currentShoulder * this.currentTppBlend;
       const upOffset = THREE.MathUtils.lerp(0.42, 0.22, input.adsProgress) * this.currentTppBlend;
@@ -247,20 +287,20 @@ export class CameraRig {
         .addScaledVector(_up, upOffset)
         .addScaledVector(_forward, -dist);
 
-      const armDir = _desired.clone().sub(_eye);
-      const armLen = armDir.length();
+      _armDir.subVectors(_desired, _eye);
+      const armLen = _armDir.length();
       if (armLen > 0.05) {
-        armDir.divideScalar(armLen);
-        const wallHit = raycastWorld(
-          { x: _eye.x, y: _eye.y, z: _eye.z },
-          { x: armDir.x, y: armDir.y, z: armDir.z },
-          armLen + 0.2,
-          input.colliders,
-          true
-        );
+        _armDir.divideScalar(armLen);
+        _rayOrigin.x = _eye.x;
+        _rayOrigin.y = _eye.y;
+        _rayOrigin.z = _eye.z;
+        _rayDir.x = _armDir.x;
+        _rayDir.y = _armDir.y;
+        _rayDir.z = _armDir.z;
+        const wallHit = raycastWorld(_rayOrigin, _rayDir, armLen + 0.2, input.colliders, true, _rayHit);
         if (wallHit) {
           const safeDist = Math.max(0.28, wallHit.distance - 0.25);
-          _desired.copy(_eye).addScaledVector(armDir, safeDist);
+          _desired.copy(_eye).addScaledVector(_armDir, safeDist);
         }
       }
       camera.position.copy(_desired);
