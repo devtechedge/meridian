@@ -71,6 +71,29 @@ export function MeridianApp() {
     engineRef.current?.setModalOpen(isModal);
   }, [screen]);
 
+  useEffect(() => {
+    const stateMap: Record<AppScreen, string> = {
+      menu: 'title',
+      gunsmith: 'gunsmith',
+      barracks: 'barracks',
+      settings: 'settings',
+      paused: 'paused',
+      summary: 'gameover',
+      playing: hud?.mode === 'RANGE' ? 'range' : 'playing',
+    };
+    document.body.dataset.state = stateMap[screen];
+  }, [screen, hud?.mode]);
+
+  const persistProfile = useCallback(
+    (next: SavedProfile) => {
+      const res = saveProfile(next);
+      if (!res.ok) {
+        showToast(res.error ? `Save failed: ${res.error}` : 'Unable to save profile.');
+      }
+    },
+    [showToast]
+  );
+
   // Mount GameEngine once and hydrate saved profile from localStorage
   useEffect(() => {
     if (!canvasMountRef.current) return;
@@ -90,9 +113,16 @@ export function MeridianApp() {
       {
         onHudUpdate: (nextHud) => setHud(nextHud),
         onMatchEnd: (matchSummary, weaponKillsDelta) => {
-          const updated = applyMatchToProfile(profileRef.current, matchSummary, weaponKillsDelta);
+          const { profile: updated, newlyCompletedChallenges, challengeXpAwarded } =
+            applyMatchToProfile(profileRef.current, matchSummary, weaponKillsDelta);
           profileRef.current = updated;
           setProfile(updated);
+          persistProfile(updated);
+          if (newlyCompletedChallenges.length > 0) {
+            showToast(
+              `Challenge complete (+${challengeXpAwarded} XP): ${newlyCompletedChallenges[0].label}`
+            );
+          }
           engine.setCareerInfo(updated.callsign, updated.career.rank, updated.career.xp, updated.career.weaponKills);
           setSummary(matchSummary);
           setScreen('summary');
@@ -125,16 +155,18 @@ export function MeridianApp() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [showToast]);
+  }, [showToast, persistProfile]);
 
-  // Tab scoreboard listener + Escape modal dismissal + Enter/Space quick start on menu
+  const closeModal = useCallback(() => {
+    setScreen(previousScreen);
+  }, [previousScreen]);
+
+  // Tab scoreboard listener + window blur reset + Escape modal dismissal + Enter/Space quick start on menu
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape' && (screen === 'gunsmith' || screen === 'barracks' || screen === 'settings')) {
         e.preventDefault();
-        setScreen(previousScreen);
-        if (previousScreen === 'menu') document.body.dataset.state = 'title';
-        else if (previousScreen === 'paused') document.body.dataset.state = 'paused';
+        closeModal();
         return;
       }
       if (e.code === 'Tab' && screen === 'playing') {
@@ -142,7 +174,7 @@ export function MeridianApp() {
         setShowScoreboard(true);
       } else if (screen === 'menu' && (e.code === 'Enter' || e.code === 'Space')) {
         const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'BUTTON') return;
+        if (tag === 'INPUT' || tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA') return;
         e.preventDefault();
         engineRef.current?.startMatch({
           mode: selectedMode,
@@ -159,13 +191,18 @@ export function MeridianApp() {
         setShowScoreboard(false);
       }
     };
+    const onWindowBlur = () => {
+      setShowScoreboard(false);
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
-  }, [screen, previousScreen, selectedMap, selectedMode, selectedDifficulty]);
+  }, [screen, closeModal, selectedMap, selectedMode, selectedDifficulty]);
 
   const handleSelectMap = useCallback((id: MapId) => {
     setSelectedMap(id);
@@ -206,42 +243,51 @@ export function MeridianApp() {
     );
   }, [selectedMap]);
 
-  const handleUpdateLoadout = useCallback((idx: number, next: LoadoutSlot) => {
-    setProfile((prev) => {
+  const handleUpdateLoadout = useCallback(
+    (idx: number, next: LoadoutSlot) => {
+      const prev = profileRef.current;
       const loadouts: [LoadoutSlot, LoadoutSlot, LoadoutSlot] = [...prev.loadouts] as [
         LoadoutSlot,
         LoadoutSlot,
         LoadoutSlot,
       ];
       loadouts[idx] = next;
-      const updated = { ...prev, loadouts };
-      saveProfile(updated);
+      const updated: SavedProfile = { ...prev, loadouts };
       profileRef.current = updated;
-      if (screen === 'menu') {
+      setProfile(updated);
+      persistProfile(updated);
+      if (screen === 'menu' || screen === 'gunsmith') {
         engineRef.current?.enterMenuShowcase(selectedMap, loadouts[updated.activeLoadoutIndex]);
       }
-      return updated;
-    });
-  }, [screen, selectedMap]);
+    },
+    [screen, selectedMap, persistProfile]
+  );
 
-  const handleSelectSlot = useCallback((idx: number) => {
-    setProfile((prev) => {
-      const updated = { ...prev, activeLoadoutIndex: idx };
-      saveProfile(updated);
+  const handleSelectSlot = useCallback(
+    (idx: number) => {
+      const prev = profileRef.current;
+      const updated: SavedProfile = { ...prev, activeLoadoutIndex: idx };
       profileRef.current = updated;
-      return updated;
-    });
-  }, []);
+      setProfile(updated);
+      persistProfile(updated);
+      if (screen === 'menu' || screen === 'gunsmith') {
+        engineRef.current?.enterMenuShowcase(selectedMap, updated.loadouts[idx]);
+      }
+    },
+    [screen, selectedMap, persistProfile]
+  );
 
-  const handleUpdateSettings = useCallback((next: UserSettings) => {
-    setProfile((prev) => {
-      const updated = { ...prev, settings: next };
-      saveProfile(updated);
+  const handleUpdateSettings = useCallback(
+    (next: UserSettings) => {
+      const prev = profileRef.current;
+      const updated: SavedProfile = { ...prev, settings: next };
       profileRef.current = updated;
-      return updated;
-    });
-    engineRef.current?.updateSettings(next);
-  }, []);
+      setProfile(updated);
+      persistProfile(updated);
+      engineRef.current?.updateSettings(next);
+    },
+    [persistProfile]
+  );
 
   const handleResetAllSettings = useCallback(() => {
     const defaults = createDefaultProfile().settings;
@@ -249,15 +295,17 @@ export function MeridianApp() {
     showToast('All settings restored to defaults.');
   }, [handleUpdateSettings, showToast]);
 
-  const handleUpdateCallsign = useCallback((callsign: string) => {
-    setProfile((prev) => {
-      const updated = { ...prev, callsign };
-      saveProfile(updated);
+  const handleUpdateCallsign = useCallback(
+    (callsign: string) => {
+      const prev = profileRef.current;
+      const updated: SavedProfile = { ...prev, callsign };
       profileRef.current = updated;
+      setProfile(updated);
+      persistProfile(updated);
       engineRef.current?.setCareerInfo(callsign, updated.career.rank, updated.career.xp, updated.career.weaponKills);
-      return updated;
-    });
-  }, []);
+    },
+    [persistProfile]
+  );
 
   const handleResetCareer = useCallback(() => {
     const fresh = resetCareerProfile(profileRef.current);
@@ -267,20 +315,14 @@ export function MeridianApp() {
     showToast('Career stats cleared. Loadouts and settings preserved.');
   }, [showToast]);
 
-  const openModal = (target: AppScreen) => {
-    engineRef.current?.playUiCue('confirm');
-    setPreviousScreen(screen === 'paused' ? 'paused' : 'menu');
-    setScreen(target);
-    if (target === 'gunsmith') {
-      document.body.dataset.state = 'gunsmith';
-    }
-  };
-
-  const closeModal = () => {
-    setScreen(previousScreen);
-    if (previousScreen === 'menu') document.body.dataset.state = 'title';
-    else if (previousScreen === 'paused') document.body.dataset.state = 'paused';
-  };
+  const openModal = useCallback(
+    (target: AppScreen) => {
+      engineRef.current?.playUiCue('confirm');
+      setPreviousScreen(screen === 'paused' ? 'paused' : 'menu');
+      setScreen(target);
+    },
+    [screen]
+  );
 
   const handleNextMap = () => {
     const idx = MAP_LIST.findIndex((m) => m.id === selectedMap);
@@ -358,6 +400,7 @@ export function MeridianApp() {
           scoreHelio={hud.scoreHelio}
           scoreBrine={hud.scoreBrine}
           entries={hud.scoreboard}
+          colorblindMode={profile.settings.colorblindMode}
         />
       )}
 

@@ -54,12 +54,26 @@ test('InputBufferState buffers reload, weapon swap, and double-tap tac-sprint', 
 
   assert.equal(buf.registerSprintTap(1000), false);
   assert.equal(buf.registerSprintTap(1200), true);
-  assert.equal(buf.registerSprintTap(1700), false);
+  // Third tap shortly after a successful double-tap must start a new pair rather than re-trigger
+  assert.equal(buf.registerSprintTap(1350), false);
+  assert.equal(buf.registerSprintTap(1500), true);
+  assert.equal(buf.registerSprintTap(2000), false);
+
+  // Initial tap near t=0 must not falsely register as a double-tap
+  buf.reset();
+  assert.equal(buf.registerSprintTap(100), false);
 });
 
-test('findKeybindConflicts ignores intentional KeyV default share and flags custom collisions', () => {
+test('DEFAULT_KEYBINDS has zero conflicts and findKeybindConflicts flags all collisions including melee/toggleCamera', () => {
   const defaultConflicts = findKeybindConflicts(DEFAULT_KEYBINDS);
   assert.equal(Object.keys(defaultConflicts).length, 0);
+  assert.equal(DEFAULT_KEYBINDS.melee, 'KeyF');
+  assert.equal(DEFAULT_KEYBINDS.interact, 'KeyT');
+  assert.equal(DEFAULT_KEYBINDS.toggleCamera, 'KeyV');
+
+  const camMeleeCollision = findKeybindConflicts({ ...DEFAULT_KEYBINDS, melee: 'KeyV' });
+  assert.ok(camMeleeCollision.melee?.includes('toggleCamera'));
+  assert.ok(camMeleeCollision.toggleCamera?.includes('melee'));
 
   const custom = { ...DEFAULT_KEYBINDS, reload: 'KeyG' };
   const conflicts = findKeybindConflicts(custom);
@@ -67,9 +81,23 @@ test('findKeybindConflicts ignores intentional KeyV default share and flags cust
   assert.ok(conflicts.grenade?.includes('reload'));
 });
 
-test('formatKeyCode renders human-readable labels', () => {
+test('formatKeyCode renders human-readable labels for keyboard and mouse bindings', () => {
   assert.equal(formatKeyCode('KeyW'), 'W');
   assert.equal(formatKeyCode('Digit4'), '4');
   assert.equal(formatKeyCode('ShiftLeft'), 'L-SHIFT');
+  assert.equal(formatKeyCode('ControlRight'), 'R-CTRL');
+  assert.equal(formatKeyCode('AltLeft'), 'L-ALT');
+  assert.equal(formatKeyCode('AltRight'), 'R-ALT');
+  assert.equal(formatKeyCode('ArrowUp'), 'UP');
+  assert.equal(formatKeyCode('ArrowLeft'), 'LEFT');
+  assert.equal(formatKeyCode('Tab'), 'TAB');
+  assert.equal(formatKeyCode('Enter'), 'ENTER');
+  assert.equal(formatKeyCode('Backspace'), 'BKSP');
+  assert.equal(formatKeyCode('BracketLeft'), '[');
+  assert.equal(formatKeyCode('BracketRight'), ']');
+  assert.equal(formatKeyCode('Minus'), '-');
+  assert.equal(formatKeyCode('Equal'), '=');
+  assert.equal(formatKeyCode('Mouse0'), 'LMB');
+  assert.equal(formatKeyCode('Mouse2'), 'RMB');
   assert.equal(formatKeyCode('Space'), 'SPACE');
 });

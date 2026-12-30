@@ -5,6 +5,7 @@ import {
   applyMatchToProfile,
   createDefaultProfile,
   resetCareerProfile,
+  saveProfile,
   validateAndMigrateProfile,
 } from './Persistence';
 
@@ -59,7 +60,7 @@ test('resetCareerProfile clears career stats while preserving callsign, loadouts
   profile.settings.baseFov = 95;
   profile.settings.showTelemetry = true;
 
-  const progressed = applyMatchToProfile(
+  const { profile: progressed } = applyMatchToProfile(
     profile,
     {
       victory: true,
@@ -136,10 +137,95 @@ test('validateAndMigrateProfile upgrades v2 profile to v3 with sanitized accessi
   assert.equal(migrated.settings.crosshair.opacity, 0.25);
   assert.equal(migrated.settings.crosshair.color, '#f8fafc');
   assert.equal(migrated.settings.keybinds.reload, 'KeyE');
-  assert.equal(migrated.settings.keybinds.interact, 'KeyF');
+  assert.equal(migrated.settings.keybinds.interact, 'KeyT');
 
   assert.equal(migrated.career.survivalHighScores.length, 2);
   assert.equal(migrated.career.survivalHighScores[0].mapId, 'relay');
   assert.ok(migrated.career.challenges.every((c) => c.completed));
 });
 
+test('applyMatchToProfile grants challenge xpReward once on false -> true and guards NaN/Infinity', () => {
+  const base = createDefaultProfile();
+  const res1 = applyMatchToProfile(
+    base,
+    {
+      victory: true,
+      mode: 'TDM',
+      mapId: 'drydock',
+      playerKills: 42,
+      playerDeaths: Number.NaN,
+      playerHeadshots: 15,
+      playerLongestStreak: Number.POSITIVE_INFINITY,
+      waveReached: 1.9,
+      xpEarned: 500,
+    },
+    { ar41_vexor: 10.7, pistol_kestrel45: Number.NaN }
+  );
+
+  // c_headshots (600) + c_elims (850) = 1450 bonus XP
+  assert.equal(res1.challengeXpAwarded, 1450);
+  assert.equal(res1.newlyCompletedChallenges.length, 2);
+  assert.equal(res1.profile.career.xp, 500 + 1450);
+  assert.equal(res1.profile.career.totalDeaths, 0);
+  assert.equal(res1.profile.career.longestKillstreak, 0);
+  assert.equal(res1.profile.career.highestWave, 1);
+  assert.equal(res1.profile.career.weaponKills.ar41_vexor, 10);
+  assert.equal(res1.profile.career.weaponKills.pistol_kestrel45, 0);
+
+  // Second match should NOT double-award already completed challenges
+  const res2 = applyMatchToProfile(
+    res1.profile,
+    {
+      victory: false,
+      mode: 'TDM',
+      mapId: 'drydock',
+      playerKills: 5,
+      playerDeaths: 2,
+      playerHeadshots: 2,
+      playerLongestStreak: 3,
+      waveReached: 0,
+      xpEarned: 200,
+    },
+    {}
+  );
+  assert.equal(res2.challengeXpAwarded, 0);
+  assert.equal(res2.newlyCompletedChallenges.length, 0);
+  assert.equal(res2.profile.career.xp, res1.profile.career.xp + 200);
+});
+
+test('validateAndMigrateProfile migrates legacy duplicate KeyV/KeyF binds, rejects duplicate overrides, and preserves completed challenge flags', () => {
+  const legacy = {
+    schemaVersion: 3,
+    career: {
+      totalKills: 5,
+      challenges: [{ id: 'c_elims', completed: true, progress: 40 }],
+    },
+    settings: {
+      keybinds: {
+        melee: 'KeyV',
+        toggleCamera: 'KeyV',
+        interact: 'KeyF',
+        reload: 'KeyG',
+        grenade: 'KeyG',
+      },
+    },
+  };
+
+  const migrated = validateAndMigrateProfile(legacy);
+  assert.equal(migrated.settings.keybinds.melee, 'KeyF');
+  assert.equal(migrated.settings.keybinds.interact, 'KeyT');
+  assert.equal(migrated.settings.keybinds.toggleCamera, 'KeyV');
+  // grenade owns its default KeyG, so colliding non-default reload override falls back to KeyR
+  assert.equal(migrated.settings.keybinds.grenade, 'KeyG');
+  assert.equal(migrated.settings.keybinds.reload, 'KeyR');
+
+  const elims = migrated.career.challenges.find((c) => c.id === 'c_elims');
+  assert.equal(elims?.completed, true);
+  assert.equal(elims?.progress, elims?.goal);
+});
+
+test('saveProfile returns structured failure result outside browser context', () => {
+  const res = saveProfile(createDefaultProfile());
+  assert.equal(res.ok, false);
+  assert.equal(typeof res.error, 'string');
+});

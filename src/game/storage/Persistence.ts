@@ -1,4 +1,4 @@
-import { DEFAULT_KEYBINDS, KeybindAction } from '../core/InputManager';
+import { DEFAULT_KEYBINDS, KeybindAction, KeybindMap } from '../core/InputManager';
 import {
   BARREL_ATTACHMENTS,
   CAMOS,
@@ -196,16 +196,58 @@ function sanitizeLoadout(raw: unknown, fallbackIndex: 0 | 1 | 2): LoadoutSlot {
   };
 }
 
-function sanitizeKeybinds(raw: unknown): Record<string, string> {
-  const result: Record<string, string> = { ...DEFAULT_KEYBINDS };
+const VALID_KEY_CODE_RE =
+  /^(?:Key[A-Z]|Digit[0-9]|Arrow(?:Up|Down|Left|Right)|Shift(?:Left|Right)|Control(?:Left|Right)|Alt(?:Left|Right)|Space|Tab|Enter|Backspace|Bracket(?:Left|Right)|Minus|Equal|Backquote|Semicolon|Quote|Comma|Period|Slash|Backslash|Mouse[0-4])$/;
+
+function sanitizeKeybinds(raw: unknown): KeybindMap {
+  const result: KeybindMap = { ...DEFAULT_KEYBINDS };
   if (!raw || typeof raw !== 'object') return result;
   const obj = raw as Record<string, unknown>;
-  for (const key of Object.keys(DEFAULT_KEYBINDS) as KeybindAction[]) {
+  const keys = Object.keys(DEFAULT_KEYBINDS) as KeybindAction[];
+
+  const normalized: Partial<KeybindMap> = {};
+  for (const key of keys) {
     const val = obj[key];
-    if (typeof val === 'string' && /^[A-Za-z0-9]{1,18}$/.test(val.trim())) {
-      result[key] = val.trim();
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (VALID_KEY_CODE_RE.test(trimmed)) {
+        normalized[key] = trimmed;
+      }
     }
   }
+
+  // Migrate legacy duplicate defaults (melee + toggleCamera both bound to KeyV, interact to KeyF)
+  // without clobbering custom user assignments.
+  if (
+    normalized.melee === 'KeyV' &&
+    (normalized.toggleCamera === 'KeyV' || normalized.toggleCamera === undefined)
+  ) {
+    normalized.melee = 'KeyF';
+    if (normalized.interact === 'KeyF') {
+      normalized.interact = 'KeyT';
+    }
+  }
+
+  // Pass 1: claim explicit values that match their own default so defaults win collisions
+  const claimed = new Set<string>();
+  for (const key of keys) {
+    const code = normalized[key];
+    if (code && code === DEFAULT_KEYBINDS[key]) {
+      result[key] = code;
+      claimed.add(code);
+    }
+  }
+
+  // Pass 2: apply explicit non-default overrides if their code isn't already claimed
+  for (const key of keys) {
+    const code = normalized[key];
+    if (!code || code === DEFAULT_KEYBINDS[key]) continue;
+    if (!claimed.has(code)) {
+      result[key] = code;
+      claimed.add(code);
+    }
+  }
+
   return result;
 }
 
@@ -290,6 +332,17 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
   const wins = nonNegInt(rawCareer.wins, 0);
   const highestWave = nonNegInt(rawCareer.highestWave, 0);
 
+  const storedCompleted = new Set<string>();
+  if (Array.isArray(rawCareer.challenges)) {
+    for (const item of rawCareer.challenges) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      if (typeof obj.id === 'string' && obj.completed === true) {
+        storedCompleted.add(obj.id);
+      }
+    }
+  }
+
   const challenges = createDefaultChallenges().map((c) => {
     const val =
       c.id === 'c_headshots'
@@ -299,8 +352,9 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
           : c.id === 'c_wins'
             ? wins
             : highestWave;
-    const progress = Math.min(c.goal, val);
-    return { ...c, progress, completed: val >= c.goal };
+    const completed = storedCompleted.has(c.id) || val >= c.goal;
+    const progress = completed ? c.goal : Math.min(c.goal, val);
+    return { ...c, progress, completed };
   });
 
   const rawSettings = (parsed.settings && typeof parsed.settings === 'object'
@@ -375,16 +429,31 @@ export function loadProfile(): SavedProfile {
   }
 }
 
-export function saveProfile(profile: SavedProfile): void {
-  if (typeof window === 'undefined') return;
+export interface SaveProfileResult {
+  ok: boolean;
+  error?: string;
+}
+
+export function saveProfile(profile: SavedProfile): SaveProfileResult {
+  if (typeof window === 'undefined') {
+    return { ok: false, error: 'Storage unavailable outside browser.' };
+  }
   try {
     window.localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({ ...profile, schemaVersion: PROFILE_SCHEMA_VERSION })
     );
-  } catch {
-    // Ignore storage quota errors gracefully
+    return { ok: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to save profile.';
+    return { ok: false, error: message };
   }
+}
+
+export interface ApplyMatchResult {
+  profile: SavedProfile;
+  newlyCompletedChallenges: ChallengeProgress[];
+  challengeXpAwarded: number;
 }
 
 export function applyMatchToProfile(
@@ -394,31 +463,42 @@ export function applyMatchToProfile(
     'victory' | 'mode' | 'mapId' | 'playerKills' | 'playerDeaths' | 'playerHeadshots' | 'playerLongestStreak' | 'waveReached' | 'xpEarned'
   >,
   weaponKillsDelta: Partial<Record<string, number>>
-): SavedProfile {
-  const newXp = profile.career.xp + Math.max(0, Math.round(summary.xpEarned));
-  const newRank = computeRankFromXp(newXp);
+): ApplyMatchResult {
+  const safeKills = nonNegInt(summary.playerKills, 0);
+  const safeDeaths = nonNegInt(summary.playerDeaths, 0);
+  const safeHeadshots = nonNegInt(summary.playerHeadshots, 0);
+  const safeLongestStreak = nonNegInt(summary.playerLongestStreak, 0);
+  const safeWave = nonNegInt(summary.waveReached, 0);
+  const safeXpEarned = nonNegInt(Math.round(summary.xpEarned), 0);
+
   const updatedWeaponKills = { ...profile.career.weaponKills };
   for (const [k, v] of Object.entries(weaponKillsDelta)) {
     if (!VALID_WEAPON_IDS.has(k)) continue;
     const id = k as WeaponId;
-    updatedWeaponKills[id] = (updatedWeaponKills[id] ?? 0) + Math.max(0, Math.floor(v ?? 0));
+    updatedWeaponKills[id] = nonNegInt(updatedWeaponKills[id], 0) + nonNegInt(v, 0);
   }
 
-  const totalKills = profile.career.totalKills + Math.max(0, summary.playerKills);
-  const totalHeadshots = profile.career.totalHeadshots + Math.max(0, summary.playerHeadshots);
-  const wins = profile.career.wins + (summary.victory ? 1 : 0);
-  const highestWave = Math.max(profile.career.highestWave, summary.waveReached);
+  const totalKills = nonNegInt(profile.career.totalKills, 0) + safeKills;
+  const totalHeadshots = nonNegInt(profile.career.totalHeadshots, 0) + safeHeadshots;
+  const wins = nonNegInt(profile.career.wins, 0) + (summary.victory ? 1 : 0);
+  const highestWave = Math.max(nonNegInt(profile.career.highestWave, 0), safeWave);
 
   const survivalHighScores = [...(profile.career.survivalHighScores ?? [])];
-  if (summary.mode === 'SURVIVAL' && summary.waveReached > 0) {
+  if (summary.mode === 'SURVIVAL' && safeWave > 0 && VALID_MAPS.has(summary.mapId)) {
     survivalHighScores.push({
       mapId: summary.mapId,
-      wave: summary.waveReached,
-      kills: Math.max(0, summary.playerKills),
+      wave: safeWave,
+      kills: safeKills,
       dateIso: new Date().toISOString().slice(0, 10),
     });
     survivalHighScores.sort((a, b) => b.wave - a.wave || b.kills - a.kills);
   }
+
+  const prevCompleted = new Set(
+    (profile.career.challenges ?? []).filter((c) => c.completed).map((c) => c.id)
+  );
+  const newlyCompletedChallenges: ChallengeProgress[] = [];
+  let challengeXpAwarded = 0;
 
   const challenges = createDefaultChallenges().map((c) => {
     const val =
@@ -429,8 +509,22 @@ export function applyMatchToProfile(
           : c.id === 'c_wins'
             ? wins
             : highestWave;
-    return { ...c, progress: Math.min(c.goal, val), completed: val >= c.goal };
+    const wasCompleted = prevCompleted.has(c.id);
+    const completed = wasCompleted || val >= c.goal;
+    const updatedChallenge: ChallengeProgress = {
+      ...c,
+      progress: completed ? c.goal : Math.min(c.goal, val),
+      completed,
+    };
+    if (!wasCompleted && completed) {
+      newlyCompletedChallenges.push(updatedChallenge);
+      challengeXpAwarded += c.xpReward;
+    }
+    return updatedChallenge;
   });
+
+  const newXp = nonNegInt(profile.career.xp, 0) + safeXpEarned + challengeXpAwarded;
+  const newRank = computeRankFromXp(newXp);
 
   const updated: SavedProfile = {
     ...profile,
@@ -439,19 +533,22 @@ export function applyMatchToProfile(
       xp: newXp,
       rank: newRank,
       totalKills,
-      totalDeaths: profile.career.totalDeaths + Math.max(0, summary.playerDeaths),
+      totalDeaths: nonNegInt(profile.career.totalDeaths, 0) + safeDeaths,
       totalHeadshots,
-      matchesPlayed: profile.career.matchesPlayed + 1,
+      matchesPlayed: nonNegInt(profile.career.matchesPlayed, 0) + 1,
       wins,
-      longestKillstreak: Math.max(profile.career.longestKillstreak, summary.playerLongestStreak),
+      longestKillstreak: Math.max(nonNegInt(profile.career.longestKillstreak, 0), safeLongestStreak),
       highestWave,
       weaponKills: updatedWeaponKills,
       survivalHighScores: survivalHighScores.slice(0, 5),
       challenges,
     },
   };
-  saveProfile(updated);
-  return updated;
+  return {
+    profile: updated,
+    newlyCompletedChallenges,
+    challengeXpAwarded,
+  };
 }
 
 /**

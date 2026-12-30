@@ -38,11 +38,11 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   leanLeft: 'KeyQ',
   leanRight: 'KeyE',
   reload: 'KeyR',
-  interact: 'KeyF',
+  interact: 'KeyT',
   inspect: 'KeyI',
   grenade: 'KeyG',
   tactical: 'Digit4',
-  melee: 'KeyV',
+  melee: 'KeyF',
   swapPrimary: 'Digit1',
   swapSecondary: 'Digit2',
   toggleCamera: 'KeyV',
@@ -80,14 +80,43 @@ export const KEYBIND_LABELS: Record<KeybindAction, string> = {
   streakOrbital: 'Orbital Strike',
 };
 
+const SPECIAL_KEY_LABELS: Record<string, string> = {
+  ShiftLeft: 'L-SHIFT',
+  ShiftRight: 'R-SHIFT',
+  ControlLeft: 'L-CTRL',
+  ControlRight: 'R-CTRL',
+  AltLeft: 'L-ALT',
+  AltRight: 'R-ALT',
+  ArrowUp: 'UP',
+  ArrowDown: 'DOWN',
+  ArrowLeft: 'LEFT',
+  ArrowRight: 'RIGHT',
+  Space: 'SPACE',
+  Tab: 'TAB',
+  Enter: 'ENTER',
+  Backspace: 'BKSP',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Minus: '-',
+  Equal: '=',
+  Backquote: '`',
+  Semicolon: ';',
+  Quote: "'",
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  Backslash: '\\',
+  Mouse0: 'LMB',
+  Mouse1: 'MMB',
+  Mouse2: 'RMB',
+  Mouse3: 'M4',
+  Mouse4: 'M5',
+};
+
 export function formatKeyCode(code: string): string {
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);
-  if (code === 'ShiftLeft') return 'L-SHIFT';
-  if (code === 'ShiftRight') return 'R-SHIFT';
-  if (code === 'ControlLeft') return 'L-CTRL';
-  if (code === 'Space') return 'SPACE';
-  return code.toUpperCase();
+  return SPECIAL_KEY_LABELS[code] ?? code.toUpperCase();
 }
 
 export function findKeybindConflicts(binds: KeybindMap): Partial<Record<KeybindAction, KeybindAction[]>> {
@@ -95,11 +124,9 @@ export function findKeybindConflicts(binds: KeybindMap): Partial<Record<KeybindA
   const entries = Object.entries(binds) as Array<[KeybindAction, string]>;
   for (let i = 0; i < entries.length; i++) {
     const [actA, codeA] = entries[i];
-    // toggleCamera and melee share KeyV intentionally by default; flag any other duplicate
     for (let j = i + 1; j < entries.length; j++) {
       const [actB, codeB] = entries[j];
       if (codeA !== codeB) continue;
-      if ((actA === 'toggleCamera' && actB === 'melee') || (actA === 'melee' && actB === 'toggleCamera')) continue;
       (conflicts[actA] ??= []).push(actB);
       (conflicts[actB] ??= []).push(actA);
     }
@@ -187,8 +214,9 @@ export class InputBufferState {
   }
 
   public registerSprintTap(nowMs: number): boolean {
-    const isDouble = nowMs - this.lastSprintTapMs <= InputBufferState.DOUBLE_TAP_WINDOW_MS;
-    this.lastSprintTapMs = nowMs;
+    const isDouble =
+      this.lastSprintTapMs >= 0 && nowMs - this.lastSprintTapMs <= InputBufferState.DOUBLE_TAP_WINDOW_MS;
+    this.lastSprintTapMs = isDouble ? -1000 : nowMs;
     return isDouble;
   }
 }

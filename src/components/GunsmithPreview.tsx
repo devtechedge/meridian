@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { disposeObjectTree } from '../game/rendering/Disposal';
 import { buildWeaponMesh } from '../game/rendering/MeshBuilders';
 import { TextureFactory } from '../game/rendering/TextureFactory';
 import { AttachmentSelection, CamoId, WeaponId } from '../game/types';
@@ -12,24 +13,33 @@ interface GunsmithPreviewProps {
   camo: CamoId;
 }
 
+let cachedSoftwareGl: boolean | null = null;
+
 function detectSoftwareGl(): boolean {
+  if (cachedSoftwareGl !== null) return cachedSoftwareGl;
   if (typeof document === 'undefined') return true;
   try {
     const c = document.createElement('canvas');
     const gl = c.getContext('webgl2') || c.getContext('webgl');
-    if (!gl) return true;
+    if (!gl) {
+      cachedSoftwareGl = true;
+      return true;
+    }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param) ?? '');
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    cachedSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    return cachedSoftwareGl;
   } catch {
+    cachedSoftwareGl = true;
     return true;
   }
 }
 
 export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreviewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const didMountBuildRef = useRef(false);
   const stateRef = useRef<{
     scene: THREE.Scene | null;
     weaponGroup: THREE.Group | null;
@@ -192,18 +202,19 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
     const weaponHolder = new THREE.Group();
     scene.add(weaponHolder);
 
-    stateRef.current.scene = scene;
-    stateRef.current.weaponGroup = weaponHolder;
-    stateRef.current.textures = textures;
+    const st = stateRef.current;
+    st.scene = scene;
+    st.weaponGroup = weaponHolder;
+    st.textures = textures;
 
-    let frameId = 0;
+    let rafId: number | null = null;
+    let timeoutId: number | null = null;
     let renderBusy = false;
     let renderDirty = false;
     let disposed = false;
 
     const doRender = () => {
       if (disposed) return;
-      const st = stateRef.current;
       const r = st.dist;
       camera.position.set(
         Math.sin(st.yaw) * Math.cos(st.pitch) * r,
@@ -214,10 +225,18 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
       renderer.render(scene, camera);
     };
 
+    const scheduleTimeout = (cb: () => void, ms: number) => {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(() => {
+        timeoutId = null;
+        cb();
+      }, ms);
+    };
+
     const afterDraw = (done: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
       if (!gl || !gl.fenceSync) {
-        frameId = window.setTimeout(done, 60);
+        scheduleTimeout(done, 60);
         return;
       }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -228,13 +247,13 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
           return;
         }
         if (sync && gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          scheduleTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(done, 55);
+          scheduleTimeout(done, 55);
         }
       };
-      frameId = window.setTimeout(poll, 5);
+      scheduleTimeout(poll, 5);
     };
 
     const requestRender = () => {
@@ -244,7 +263,8 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
         return;
       }
       renderBusy = true;
-      frameId = requestAnimationFrame(() => {
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
         renderDirty = false;
         doRender();
         const done = () => {
@@ -256,11 +276,12 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
       });
     };
 
-    stateRef.current.requestRender = requestRender;
+    st.requestRender = requestRender;
 
-    // Rebuild weapon mesh immediately and paint first frame synchronously
+    // Build initial weapon mesh once and paint first frame synchronously
     const rig = buildWeaponMesh(weaponId, attachments, camo, textures, false);
     weaponHolder.add(rig.group);
+    didMountBuildRef.current = true;
     doRender();
 
     // Drag-orbit handlers
@@ -278,22 +299,23 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      stateRef.current.yaw -= dx * 0.011;
-      stateRef.current.pitch = Math.max(-0.5, Math.min(0.85, stateRef.current.pitch + dy * 0.009));
+      st.yaw -= dx * 0.011;
+      st.pitch = Math.max(-0.5, Math.min(0.85, st.pitch + dy * 0.009));
       requestRender();
     };
     const onUp = () => {
       dragging = false;
     };
     const onWheel = (e: WheelEvent) => {
-      stateRef.current.dist = Math.max(0.65, Math.min(1.65, stateRef.current.dist + e.deltaY * 0.001));
+      e.preventDefault();
+      st.dist = Math.max(0.65, Math.min(1.65, st.dist + e.deltaY * 0.001));
       requestRender();
     };
 
     renderer.domElement.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
     const ro = new ResizeObserver(() => {
       const nw = Math.max(100, el.clientWidth);
@@ -307,13 +329,28 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
+      didMountBuildRef.current = false;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
       renderer.domElement.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       renderer.domElement.removeEventListener('wheel', onWheel);
       ro.disconnect();
+      const isShared = (m: THREE.Material) => textures.isSharedMaterial(m);
+      disposeObjectTree(weaponHolder, isShared);
+      disposeObjectTree(benchGroup, isShared);
+      disposeObjectTree(studioEnvScene, isShared);
+      st.scene = null;
+      st.weaponGroup = null;
+      st.textures = null;
+      st.requestRender = null;
       envRT.dispose();
       textures.dispose();
       renderer.dispose();
@@ -326,6 +363,11 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
   useEffect(() => {
     const st = stateRef.current;
     if (!st.weaponGroup || !st.textures) return;
+    if (didMountBuildRef.current) {
+      didMountBuildRef.current = false;
+      return;
+    }
+    disposeObjectTree(st.weaponGroup, (m) => st.textures?.isSharedMaterial(m) ?? false);
     st.weaponGroup.clear();
     const rig = buildWeaponMesh(weaponId, attachments, camo, st.textures, false);
     st.weaponGroup.add(rig.group);
