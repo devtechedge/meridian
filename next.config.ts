@@ -9,18 +9,10 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: false,
   },
   images: {
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: 'picsum.photos',
-        port: '',
-        pathname: '/**',
-      },
-    ],
+    unoptimized: true,
   },
   // `standalone` is for local/self-hosted builds; Vercel builds its own serverless output.
   ...(process.env.VERCEL ? {} : {output: 'standalone' as const}),
-  transpilePackages: ['motion'],
 };
 
 export default nextConfig;

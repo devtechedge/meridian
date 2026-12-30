@@ -60,6 +60,7 @@ export interface MapSceneBuildResult {
   }>;
   hardpointRing: THREE.Mesh | null;
   interactMarkers: THREE.Object3D[];
+  rotatingLandmarks: Array<{ obj: THREE.Object3D; axis: 'x' | 'y' | 'z'; speed: number }>;
   ownedTextures: THREE.Texture[];
 }
 
@@ -73,6 +74,7 @@ export function buildMapScene(params: MapSceneBuildParams): MapSceneBuildResult 
   const emergencyLights: Array<{ light: THREE.PointLight; baseIntensity: number; phase: number }> = [];
   const flagVisuals: MapSceneBuildResult['flagVisuals'] = [];
   const interactMarkers: THREE.Object3D[] = [];
+  const rotatingLandmarks: MapSceneBuildResult['rotatingLandmarks'] = [];
   const ownedTextures: THREE.Texture[] = [];
   let hardpointRing: THREE.Mesh | null = null;
 
@@ -865,8 +867,8 @@ export function buildMapScene(params: MapSceneBuildParams): MapSceneBuildResult 
   boxInst.instanceMatrix.needsUpdate = true;
   mapGroup.add(boxInst);
 
-  // Map-specific animated mechanical details (exhaust fans + server LEDs on Relay Spire / Iron Crossing)
-  if (mapDef.id === 'relay' || mapDef.id === 'iron_crossing') {
+  // Map-specific animated mechanical details & full environmental parity across all maps
+  if (mapDef.id === 'relay' || mapDef.id === 'iron_crossing' || mapDef.id === 'breakwater') {
     const fanHousingMat = new THREE.MeshStandardMaterial({ color: 0x252b34, roughness: 0.5, metalness: 0.78 });
     const fanBladeMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.42, metalness: 0.8 });
     const ledColors = [0x22d3ee, 0x22c55e, 0xf59e0b];
@@ -892,6 +894,174 @@ export function buildMapScene(params: MapSceneBuildParams): MapSceneBuildResult 
       led.position.set(-12 + i * 12, 2.2, mapDef.bounds.maxZ - 0.3);
       mapGroup.add(led);
       serverLedMeshes.push({ mat: ledMat, phase: i * 1.7, baseHex: ledHex });
+    }
+
+    // Shared animated GLSL puddles with raindrop ripple response on all outdoor/mixed arenas
+    const sharedPuddleMat = textures.createRainPuddleMaterial(sunDir, mapDef.sunHex, mapDef.skyHorizonHex);
+    const puddleSpots: Array<[number, number, number, number]> =
+      mapDef.id === 'relay'
+        ? [[-10, 12, 5.2, 4.0], [11, -11, 4.6, 3.6], [0, 21, 5.8, 3.4]]
+        : mapDef.id === 'iron_crossing'
+          ? [[-4.5, 14, 4.8, 3.2], [5.5, -13, 4.5, 3.4], [0, -24, 5.2, 2.9]]
+          : [[-9, 13, 5.6, 4.2], [8, -14, 5.4, 4.0], [-14, -4, 4.2, 3.6], [10, 22, 4.8, 3.2]];
+    for (const [px, pz, pw, pd] of puddleSpots) {
+      const pMesh = new THREE.Mesh(new THREE.PlaneGeometry(pw, pd), sharedPuddleMat);
+      pMesh.rotation.x = -Math.PI / 2;
+      pMesh.position.set(px, 0.014, pz);
+      mapGroup.add(pMesh);
+    }
+
+    // Atmospheric volumetric shafts matching each map's signature hue
+    const shaftColor =
+      mapDef.id === 'relay' ? 0x99d9ff : mapDef.id === 'iron_crossing' ? 0xffcb80 : 0xa5f3fc;
+    const shaftMat = new THREE.MeshBasicMaterial({
+      color: shaftColor,
+      transparent: true,
+      opacity: 0.055,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const shaftGeo = new THREE.ConeGeometry(4.4, 17, 10, 1, true);
+    const shaftCoords: Array<[number, number]> =
+      mapDef.id === 'relay'
+        ? [[0, 0], [-14, -14], [14, 14]]
+        : mapDef.id === 'iron_crossing'
+          ? [[0, 0], [-12, 12], [12, -12]]
+          : [[0, 0], [21, 0], [-18, 12]];
+    for (const [sx, sz] of shaftCoords) {
+      const s = new THREE.Mesh(shaftGeo, shaftMat);
+      s.position.set(sx, 8.2, sz);
+      s.rotation.z = 0.16;
+      mapGroup.add(s);
+    }
+
+    // Instanced safety bollards framing spawn lanes
+    const bollardGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.85, 8);
+    const bollardMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55, metalness: 0.28 });
+    const bollardPositions: Array<[number, number]> = [
+      [-18, mapDef.bounds.minZ + 6], [-10, mapDef.bounds.minZ + 6], [10, mapDef.bounds.minZ + 6], [18, mapDef.bounds.minZ + 6],
+      [-18, mapDef.bounds.maxZ - 6], [-10, mapDef.bounds.maxZ - 6], [10, mapDef.bounds.maxZ - 6], [18, mapDef.bounds.maxZ - 6],
+    ];
+    const bollardInst = new THREE.InstancedMesh(bollardGeo, bollardMat, bollardPositions.length);
+    for (let i = 0; i < bollardPositions.length; i++) {
+      const [bx, bz] = bollardPositions[i];
+      dummy.position.set(bx, 0.425, bz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      bollardInst.setMatrixAt(i, dummy.matrix);
+    }
+    bollardInst.instanceMatrix.needsUpdate = true;
+    bollardInst.computeBoundingSphere();
+    mapGroup.add(bollardInst);
+
+    if (mapDef.id === 'relay') {
+      // Rotating radar dish landmark perched atop the central spire
+      const dishPivot = new THREE.Group();
+      dishPivot.position.set(0, 12.6, 0);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.35, 3.0, 8), fanHousingMat);
+      mast.position.y = -1.2;
+      const dish = new THREE.Mesh(
+        new THREE.ConeGeometry(2.6, 0.9, 14, 1, true),
+        new THREE.MeshStandardMaterial({ color: 0xdbe4ee, roughness: 0.38, metalness: 0.65, side: THREE.DoubleSide })
+      );
+      dish.rotation.x = Math.PI * 0.42;
+      dish.position.set(0, 0.6, 0.4);
+      const strobe = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xef4444 })
+      );
+      strobe.position.set(0, 2.0, 0);
+      dishPivot.add(mast, dish, strobe);
+      mapGroup.add(dishPivot);
+      rotatingLandmarks.push({ obj: dishPivot, axis: 'y', speed: 0.52 });
+
+      // Painted helipad ring marking near South approach
+      const heliRing = new THREE.Mesh(
+        new THREE.RingGeometry(3.2, 3.65, 28),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+      );
+      heliRing.rotation.x = -Math.PI / 2;
+      heliRing.position.set(0, 0.02, 22);
+      mapGroup.add(heliRing);
+
+      // Raised overhead cable tray truss spanning East-West
+      const trayGeo = new THREE.BoxGeometry(mapDef.bounds.maxX - mapDef.bounds.minX - 6, 0.24, 0.95);
+      const tray = new THREE.Mesh(trayGeo, fanHousingMat);
+      tray.position.set(0, 7.6, -12);
+      mapGroup.add(tray);
+    } else if (mapDef.id === 'iron_crossing') {
+      // Twin instanced railway sleepers & steel rails flanking the derailed freight cars
+      const sleeperGeo = new THREE.BoxGeometry(2.7, 0.1, 0.32);
+      const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x3b2d22, roughness: 0.92, metalness: 0.05 });
+      const sleeperCount = 26 * 2;
+      const sleepers = new THREE.InstancedMesh(sleeperGeo, sleeperMat, sleeperCount);
+      let sIdx = 0;
+      for (const trackX of [-9.5, 9.5]) {
+        for (let k = 0; k < 26; k++) {
+          const z = mapDef.bounds.minZ + 3 + k * 2.55;
+          dummy.position.set(trackX, 0.03, z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          sleepers.setMatrixAt(sIdx++, dummy.matrix);
+        }
+        for (const railOff of [-0.78, 0.78]) {
+          const rail = new THREE.Mesh(
+            new THREE.BoxGeometry(0.11, 0.14, mapDef.bounds.maxZ - mapDef.bounds.minZ - 2),
+            fanBladeMat
+          );
+          rail.position.set(trackX + railOff, 0.09, 0);
+          mapGroup.add(rail);
+        }
+      }
+      sleepers.instanceMatrix.needsUpdate = true;
+      sleepers.computeBoundingSphere();
+      mapGroup.add(sleepers);
+
+      // Rotating amber warning beacon under the central gantry
+      const beaconPivot = new THREE.Group();
+      beaconPivot.position.set(0, 6.85, 0);
+      const beaconBar = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 0.18, 0.18),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+      );
+      beaconPivot.add(beaconBar);
+      mapGroup.add(beaconPivot);
+      rotatingLandmarks.push({ obj: beaconPivot, axis: 'y', speed: 2.1 });
+    } else if (mapDef.id === 'breakwater') {
+      // Instanced concrete coastal tetrapod armor blocks along outer seawall edge
+      const tetraGeo = new THREE.OctahedronGeometry(1.35, 0);
+      const tetraMat = new THREE.MeshStandardMaterial({ color: 0x626b73, roughness: 0.9, metalness: 0.05 });
+      const tetraCount = 24;
+      const tetras = new THREE.InstancedMesh(tetraGeo, tetraMat, tetraCount);
+      for (let i = 0; i < tetraCount; i++) {
+        const side = i % 2 === 0 ? mapDef.bounds.minX - 5.2 : mapDef.bounds.maxX + 5.2;
+        const z = mapDef.bounds.minZ + 2 + Math.floor(i / 2) * 6.2;
+        dummy.position.set(side + Math.sin(i * 1.9) * 1.4, 0.9, z);
+        dummy.rotation.set(i * 0.6, i * 1.1, i * 0.3);
+        const sc = 0.85 + (i % 4) * 0.16;
+        dummy.scale.set(sc, sc * 0.9, sc);
+        dummy.updateMatrix();
+        tetras.setMatrixAt(i, dummy.matrix);
+      }
+      tetras.instanceMatrix.needsUpdate = true;
+      tetras.computeBoundingSphere();
+      mapGroup.add(tetras);
+
+      // Rotating coastal beacon atop east overpass deck
+      const lighthouse = new THREE.Group();
+      lighthouse.position.set(21, 5.4, 0);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 2.6, 8), fanHousingMat);
+      pole.position.y = -1.3;
+      const sweep = new THREE.Mesh(
+        new THREE.BoxGeometry(1.3, 0.22, 0.22),
+        new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+      );
+      lighthouse.add(pole, sweep);
+      mapGroup.add(lighthouse);
+      rotatingLandmarks.push({ obj: lighthouse, axis: 'y', speed: 1.4 });
     }
   }
 
@@ -1022,6 +1192,7 @@ export function buildMapScene(params: MapSceneBuildParams): MapSceneBuildResult 
     flagVisuals,
     hardpointRing,
     interactMarkers,
+    rotatingLandmarks,
     ownedTextures,
   };
 }

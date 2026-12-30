@@ -124,7 +124,11 @@ export function MeridianApp() {
             );
           }
           engine.setCareerInfo(updated.callsign, updated.career.rank, updated.career.xp, updated.career.weaponKills);
-          setSummary(matchSummary);
+          setSummary({
+            ...matchSummary,
+            newlyCompletedChallenges,
+            challengeXpAwarded,
+          });
           setScreen('summary');
           setPaused(false);
         },

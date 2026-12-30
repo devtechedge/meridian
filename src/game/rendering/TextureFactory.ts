@@ -191,7 +191,7 @@ export class TextureFactory {
   private softParticleTex: THREE.CanvasTexture | null = null;
   public skyUniforms: { uTime: { value: number } } | null = null;
   public waterUniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 } } | null = null;
-  public puddleUniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 } } | null = null;
+  public puddleUniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 }; uStormBlend: { value: number } } | null = null;
 
   constructor(maxAnisotropy = 4) {
     this.maxAnisotropy = Math.max(1, maxAnisotropy);
@@ -2017,7 +2017,8 @@ export class TextureFactory {
   ): THREE.ShaderMaterial {
     const uTime = { value: 0 };
     const uSunDir = { value: sunDirVec.clone().normalize() };
-    this.puddleUniforms = { uTime, uSunDir };
+    const uStormBlend = { value: 0 };
+    this.puddleUniforms = { uTime, uSunDir, uStormBlend };
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -2027,6 +2028,7 @@ export class TextureFactory {
       uniforms: {
         uTime,
         uSunDir,
+        uStormBlend,
         uSunColor: { value: new THREE.Color(sunHex) },
         uSkyColor: { value: new THREE.Color(skyHex) },
       },
@@ -2043,10 +2045,20 @@ export class TextureFactory {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform vec3 uSunDir;
+        uniform float uStormBlend;
         uniform vec3 uSunColor;
         uniform vec3 uSkyColor;
         varying vec2 vUv;
         varying vec3 vWorldPos;
+
+        float rainRing(vec2 p, vec2 cellOffset, float seed) {
+          vec2 cell = floor(p * 1.45 + cellOffset);
+          vec2 local = fract(p * 1.45 + cellOffset) - 0.5;
+          float phase = fract(uTime * 1.15 + sin(dot(cell, vec2(12.9898, 78.233)) + seed) * 43.13);
+          float dist = length(local);
+          float ring = smoothstep(0.055, 0.0, abs(dist - phase * 0.44)) * (1.0 - phase);
+          return ring;
+        }
 
         void main() {
           vec2 d = vUv * 2.0 - 1.0;
@@ -2058,15 +2070,16 @@ export class TextureFactory {
 
           vec2 p = vWorldPos.xz;
           float rip = sin(p.x * 7.0 + uTime * 2.2) * cos(p.y * 6.5 - uTime * 1.9) * 0.018;
-          vec3 N = normalize(vec3(-rip, 1.0, rip * 0.8));
+          float drops = (rainRing(p, vec2(0.0, 0.0), 1.3) + rainRing(p, vec2(0.47, 0.31), 5.7)) * clamp(uStormBlend, 0.0, 1.0);
+          vec3 N = normalize(vec3(-rip - drops * 0.18, 1.0, rip * 0.8 + drops * 0.14));
           vec3 V = normalize(cameraPosition - vWorldPos);
           vec3 L = normalize(uSunDir);
           vec3 H = normalize(L + V);
 
           float fres = mix(0.28, 0.94, pow(1.0 - max(dot(N, V), 0.0), 3.0));
-          float spec = pow(max(dot(N, H), 0.0), 120.0) * 1.8;
-          vec3 col = mix(vec3(0.08, 0.1, 0.13), uSkyColor * 0.85, fres) + uSunColor * spec;
-          gl_FragColor = vec4(col, mask * mix(0.38, 0.82, fres));
+          float spec = pow(max(dot(N, H), 0.0), 120.0) * (1.8 + uStormBlend * 0.65);
+          vec3 col = mix(vec3(0.08, 0.1, 0.13), uSkyColor * 0.85, fres) + uSunColor * spec + vec3(0.32, 0.44, 0.56) * drops * 0.45;
+          gl_FragColor = vec4(col, mask * mix(0.38, 0.86, fres));
         }
       `,
     });
@@ -2524,6 +2537,26 @@ export class TextureFactory {
         side: THREE.DoubleSide,
       })
     );
+  }
+
+  /**
+   * Smoothly drives cached floor, concrete, asphalt, and container materials between dry
+   * and rain-soaked PBR roughness / envMapIntensity during Static Surge storms.
+   */
+  public applyWetness(wetness: number): void {
+    const w = Math.max(0, Math.min(1, wetness));
+    const applyToMat = (mat: THREE.MeshStandardMaterial) => {
+      if (typeof mat.userData.baseRoughness !== 'number') {
+        mat.userData.baseRoughness = mat.roughness;
+        mat.userData.baseEnvIntensity = mat.envMapIntensity ?? 1.0;
+      }
+      const baseR = mat.userData.baseRoughness as number;
+      const baseE = mat.userData.baseEnvIntensity as number;
+      mat.roughness = Math.max(0.14, baseR * (1 - w * 0.56));
+      mat.envMapIntensity = baseE + w * 0.68;
+    };
+    this.floorMatCache.forEach(applyToMat);
+    this.materialCache.forEach(applyToMat);
   }
 
   public isSharedMaterial(mat: THREE.Material): boolean {

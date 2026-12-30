@@ -5,31 +5,51 @@ MERIDIAN // STATIC LINE separates React presentation UI from an imperative, fixe
 ## High-Level Layers
 
 ```
-app/page.tsx (Next.js Client Entry)
-  └── src/components/MeridianApp.tsx (Screen state, modals, persistence bridge)
-        ├── UI Overlays (MainMenu, GameHUD, PauseOverlay, GunsmithModal, BarracksModal, SettingsModal)
-        └── src/game/core/GameEngine.ts (Isolated WebGL mount & orchestrator)
-              ├── core/Physics.ts          — Pure AABB/ramp collision, LOS raycasts, hit-zone classification
-              ├── core/CameraRig.ts        — FPP/TPP/BODYCAM/DRONE/KILLCAM damped springs & sway
-              ├── core/KillcamBuffer.ts    — Ring-buffer frame & shot event recording
-              ├── core/ParticlePool.ts     — Pooled surface impacts, decals, smoke, brass casings
-              ├── ai/BotController.ts      — A* pathfinding, difficulty profiles, archetype gear
-              ├── audio/SoundEngine.ts     — Procedural Web Audio, convolution reverb, HRTF panning
-              ├── rendering/TextureFactory.ts — Cached procedural PBR textures & GLSL materials
-              ├── rendering/MeshBuilders.ts   — Composite firearms, articulated arms, operators, props
-              ├── rendering/Disposal.ts       — Shared-safe recursive GPU disposal
-              ├── data/maps.ts & weapons.ts   — Declarative map geometry, nav graphs, weapon stats
-              └── storage/Persistence.ts      — Versioned (v2) localStorage validation & migration
+app/page.tsx (Next.js Server Entry)
+  └── src/components/MeridianClient.tsx (next/dynamic { ssr: false } client boundary)
+        └── src/components/MeridianApp.tsx (Screen state, modals, persistence bridge)
+              ├── UI Overlays (MainMenu, GameHUD, PauseOverlay, GunsmithModal, BarracksModal, SettingsModal, MatchSummary)
+              └── src/game/core/GameEngine.ts (Isolated WebGL mount & orchestrator)
+                    ├── core/Physics.ts             — Pure AABB/ramp collision, LOS raycasts, hit-zone classification
+                    ├── core/CameraRig.ts           — FPP/TPP/BODYCAM/DRONE/KILLCAM damped springs & sway
+                    ├── core/GamepadController.ts   — Radial deadzone, expo curve, rising-edge button decoder, rumble
+                    ├── core/InputManager.ts        — Rebindable keybind map, conflict detection, input buffering
+                    ├── core/KillcamBuffer.ts       — Ring-buffer frame & shot event recording
+                    ├── core/KillcamDirector.ts     — Slow-motion playback clock & HUD snapshot builder
+                    ├── core/HudSnapshotBuilder.ts  — Pure scoreboard sorting & compass angle formatting
+                    ├── core/ParticlePool.ts        — Pooled surface impacts, decals, smoke, brass casings
+                    ├── combat/WeaponSystem.ts      — Recoil/ballistics metrics & muzzle transforms
+                    ├── combat/BallisticsRuntime.ts — Grenade bounce integration, smoke occlusion, blast falloff
+                    ├── combat/ScorestreakRuntime.ts — Recon patrol, turret selection, orbital rod kinematics
+                    ├── modes/*                     — TdmMode, DominationMode, HardpointMode, SurvivalMode, RangeMode
+                    ├── ai/BotController.ts         — A* pathfinding, difficulty profiles, archetype gear, blackboard
+                    ├── ai/AISystem.ts              — Squad tactics, inertia-damped yaw tracking, flank node picker
+                    ├── audio/SoundEngine.ts        — Procedural Web Audio, convolution reverb, HRTF panning
+                    ├── audio/audioMixer.ts         — Volume sanitization, combat ambient ducking, voice pooling
+                    ├── audio/occlusion.ts          — Ray-vs-AABB cover muffling estimator
+                    ├── world/MapSceneBuilder.ts    — Procedural arena dressing, instanced props, rotating landmarks
+                    ├── world/AtmosphereSystem.ts   — Static Surge storm ramp, wetness, wind, lightning/thunder
+                    ├── rendering/TextureFactory.ts — Cached procedural PBR textures, GLSL rain-ripple puddles, wetness
+                    ├── rendering/MeshBuilders.ts   — Composite firearms, articulated arms, operators, props
+                    ├── rendering/QualityGovernor.ts — Adaptive frame-time pixel ratio / rain / particle governor
+                    ├── rendering/Disposal.ts       — Shared-safe recursive GPU disposal
+                    ├── data/maps.ts & weapons.ts   — 4 combat maps + Range, nav graphs, 8 weapons, camos
+                    └── storage/Persistence.ts      — Versioned (v4) localStorage validation & v1/v2/v3→v4 migration
 ```
+
+## Client/Server Split
+
+- `app/page.tsx` renders `<MeridianClient />`, which loads `MeridianApp` via `next/dynamic(..., { ssr: false })`.
+- This guarantees `three.js` and `lucide-react` never enter Next.js server RSC vendor chunks.
 
 ## Simulation Loop
 
 - **Fixed-Timestep Accumulator:** `stepSimulation(fixedStep)` runs at `60 Hz` (`dt` clamped to `<= 0.05s`, max 4 catch-up steps per frame) so movement, recoil recovery, ballistics, and bot timing remain deterministic.
-- **Software WebGL Pacing:** `detectSoftwareWebGL()` inspects the renderer string (`SwiftShader`, `llvmpipe`, etc.) to tune pixel ratio, shadows, antialiasing, and `afterDraw()` sync polling without removing scene content.
+- **Adaptive Quality Governor:** On hardware GPUs (never on software WebGL or `low` tier), `QualityGovernor` smoothly adjusts pixel ratio, rain streak draw range, and particle budget when rolling 24-frame times exceed target.
 - **Strict Resource Ownership:** `TextureFactory` owns and caches shared materials (`isSharedMaterial`). On map switches, match restarts, and unmount, `disposeObjectTree` frees all unique geometries and non-shared materials while leaving shared caches intact until `textures.dispose()` runs on final teardown.
 
 ## Persistence & Lifecycle Safety
 
 - All browser APIs remain strictly client-side under `'use client'`.
 - `GameEngine` binds and removes window/document/WebGL listeners symmetrically on `dispose()`, including `webglcontextlost` and `webglcontextrestored`.
-- `Persistence.ts` validates and migrates saved profiles to `schemaVersion: 2`, clamping numeric sliders and verifying weapon/attachment/perk IDs against allow-lists.
+- `Persistence.ts` validates and migrates saved profiles to `schemaVersion: 4`, clamping numeric sliders, preserving `breakwater` records, tracking `weaponStats` and `rangeBestScores`, and verifying all IDs against allow-lists.

@@ -183,8 +183,15 @@ export function BarracksModal({
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <div className="text-[10px] font-mono-num text-slate-400">
-                      {nextCamo ? `Next: ${nextCamo.name}` : 'All Camos Unlocked'}
+                    <div className="flex items-center justify-between text-[10px] font-mono-num text-slate-400">
+                      <span>{nextCamo ? `Next: ${nextCamo.name}` : 'All Camos Unlocked'}</span>
+                      {career.weaponStats?.[wid]?.shots ? (
+                        <span className="text-cyan-300/90">
+                          {Math.round(((career.weaponStats[wid]?.hits ?? 0) / Math.max(1, career.weaponStats[wid]!.shots)) * 100)}% ACC
+                          {' · '}
+                          {Math.round(((career.weaponStats[wid]?.headshots ?? 0) / Math.max(1, career.weaponStats[wid]!.hits || 1)) * 100)}% HS
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -264,6 +271,28 @@ export function BarracksModal({
               </div>
             )}
           </div>
+
+          {/* Firing Range Best Scores */}
+          {career.rangeBestScores && career.rangeBestScores.length > 0 && (
+            <div>
+              <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase mb-2.5">
+                Firing Range Records
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {career.rangeBestScores.map((rb, idx) => (
+                  <div
+                    key={`${rb.drillId}-${rb.dateIso}-${idx}`}
+                    className="flex items-center justify-between bg-slate-900/50 border border-white/8 px-3.5 py-1.5 text-xs font-mono-num"
+                  >
+                    <span className="text-amber-400 uppercase">{rb.drillId}</span>
+                    <span className="text-cyan-300 font-semibold">{rb.score} PTS</span>
+                    <span className="text-slate-300">{rb.accuracyPct}% ACC</span>
+                    <span className="text-slate-500">{rb.dateIso}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-4">
             <span className="text-[11px] font-mono-num text-slate-500">

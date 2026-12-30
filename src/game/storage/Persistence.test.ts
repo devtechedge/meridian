@@ -6,6 +6,7 @@ import {
   createDefaultProfile,
   resetCareerProfile,
   saveProfile,
+  upsertRangeBestScore,
   validateAndMigrateProfile,
 } from './Persistence';
 
@@ -124,7 +125,7 @@ test('validateAndMigrateProfile upgrades v2 profile to v3 with sanitized accessi
   };
 
   const migrated = validateAndMigrateProfile(v2);
-  assert.equal(migrated.schemaVersion, 3);
+  assert.equal(migrated.schemaVersion, 4);
   assert.equal(migrated.settings.colorblindMode, 'deuteranopia');
   assert.equal(migrated.settings.hudScale, 1.25);
   assert.equal(migrated.settings.screenShakeScale, 0);
@@ -228,4 +229,56 @@ test('saveProfile returns structured failure result outside browser context', ()
   const res = saveProfile(createDefaultProfile());
   assert.equal(res.ok, false);
   assert.equal(typeof res.error, 'string');
+});
+
+test('validateAndMigrateProfile upgrades v3 to v4 with breakwater scores, weaponStats, and gamepad settings', () => {
+  const v3 = {
+    schemaVersion: 3,
+    callsign: 'COAST-9',
+    career: {
+      totalKills: 12,
+      weaponStats: {
+        ar41_vexor: { shots: 100, hits: 32, headshots: 8, kills: 12 },
+        bad_id: { shots: 50, hits: 50, headshots: 50, kills: 50 },
+      },
+      survivalHighScores: [
+        { mapId: 'breakwater', wave: 7, kills: 51, dateIso: '2026-06-01' },
+      ],
+      rangeBestScores: [
+        { drillId: 'flick', score: 24, accuracyPct: 80, dateIso: '2026-06-01' },
+        { drillId: 'invalid', score: 99, accuracyPct: 100, dateIso: '2026-06-01' },
+      ],
+    },
+    settings: {
+      gamepadEnabled: false,
+      gamepadSensitivity: 9.0,
+    },
+  };
+  const migrated = validateAndMigrateProfile(v3);
+  assert.equal(migrated.schemaVersion, 4);
+  assert.equal(migrated.settings.gamepadEnabled, false);
+  assert.equal(migrated.settings.gamepadSensitivity, 3.0);
+  assert.equal(migrated.career.survivalHighScores[0]?.mapId, 'breakwater');
+  assert.equal(migrated.career.weaponStats?.ar41_vexor?.hits, 32);
+  assert.equal((migrated.career.weaponStats as Record<string, unknown>).bad_id, undefined);
+  assert.equal(migrated.career.rangeBestScores?.length, 1);
+
+  const improved = upsertRangeBestScore(migrated, {
+    drillId: 'flick',
+    score: 31,
+    accuracyPct: 90,
+    dateIso: '2026-06-02',
+  });
+  assert.equal(improved.isNewBest, true);
+  assert.equal(improved.profile.career.rangeBestScores?.[0]?.score, 31);
+  assert.equal(improved.profile.career.rangeBestScores?.length, 1);
+
+  const worse = upsertRangeBestScore(improved.profile, {
+    drillId: 'flick',
+    score: 10,
+    accuracyPct: 40,
+    dateIso: '2026-06-03',
+  });
+  assert.equal(worse.isNewBest, false);
+  assert.equal(worse.profile.career.rangeBestScores?.[0]?.score, 31);
 });

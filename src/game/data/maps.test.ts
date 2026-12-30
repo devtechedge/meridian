@@ -22,7 +22,7 @@ test('maps have distinct canonical IDs including dedicated range map', () => {
   assert.equal(new Set(ids).size, ALL_MAPS.length);
   assert.equal(FIRING_RANGE_MAP.id, 'range');
   assert.equal(FIRING_RANGE_MAP.mysteryCratePos, undefined);
-  assert.ok(MAPS.drydock && MAPS.relay && MAPS.iron_crossing);
+  assert.ok(MAPS.drydock && MAPS.relay && MAPS.iron_crossing && MAPS.breakwater);
 });
 
 test('all solid, destructible, and nav node IDs are unique per map', () => {

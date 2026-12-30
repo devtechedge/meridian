@@ -264,6 +264,42 @@ export function SettingsModal({
                   ADS: {settings.toggleAds ? 'TOGGLE' : 'HOLD'}
                 </button>
               </div>
+
+              <div className="border-t border-white/10 pt-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-mono-num text-cyan-300 uppercase tracking-widest">
+                    Gamepad / Controller
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => set('gamepadEnabled', settings.gamepadEnabled === false ? true : false)}
+                    className={`px-3 py-1 text-xs font-mono-num border cursor-pointer ${
+                      settings.gamepadEnabled !== false
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                        : 'bg-slate-900 border-white/10 text-slate-400'
+                    }`}
+                  >
+                    {settings.gamepadEnabled !== false ? 'ENABLED' : 'DISABLED'}
+                  </button>
+                </div>
+                <label className="flex flex-col gap-1.5">
+                  <div className="flex justify-between text-xs font-mono-num">
+                    <span className="text-slate-300 uppercase">Gamepad Look Sensitivity</span>
+                    <span className="text-amber-400">
+                      {(settings.gamepadSensitivity ?? 1.0).toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.3}
+                    max={3.0}
+                    step={0.05}
+                    value={settings.gamepadSensitivity ?? 1.0}
+                    onChange={(e) => set('gamepadSensitivity', Number(e.target.value))}
+                    className="accent-cyan-400"
+                  />
+                </label>
+              </div>
             </>
           )}
 

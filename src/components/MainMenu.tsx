@@ -181,7 +181,7 @@ export function MainMenu({
             <div className="text-[10px] font-mono-num tracking-widest text-slate-400 uppercase mb-1.5">
               Deployment Sector
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               {MAP_LIST.map((m) => (
                 <button
                   key={m.id}

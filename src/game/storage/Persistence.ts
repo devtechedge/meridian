@@ -21,14 +21,16 @@ import {
   MapId,
   MatchSummaryData,
   PerkId,
+  RangeBestScore,
   SavedProfile,
   SurvivalHighScore,
   TacticalId,
   UserSettings,
+  WeaponCareerStats,
   WeaponId,
 } from '../types';
 
-export const PROFILE_SCHEMA_VERSION = 3;
+export const PROFILE_SCHEMA_VERSION = 4;
 // Intentionally retains v1 storage key so existing browser saves migrate automatically without data loss.
 export const STORAGE_KEY = 'meridian_static_line_profile_v1';
 
@@ -45,7 +47,8 @@ const VALID_CAMERAS = new Set<string>(['FPP', 'TPP', 'BODYCAM']);
 const VALID_GRAPHICS = new Set<string>(['low', 'balanced', 'ultra']);
 const VALID_COLORBLIND = new Set<string>(['standard', 'deuteranopia', 'protanopia', 'tritanopia']);
 const VALID_CROSSHAIR_STYLES = new Set<string>(['classic', 'dot', 't_shape', 'dynamic']);
-const VALID_MAPS = new Set<string>(['drydock', 'relay', 'iron_crossing']);
+const VALID_MAPS = new Set<string>(['drydock', 'relay', 'iron_crossing', 'breakwater']);
+const VALID_DRILLS = new Set<string>(['flick', 'tracking', 'recoil']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export const DEFAULT_CROSSHAIR: CrosshairSettings = {
@@ -76,6 +79,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   screenShakeScale: 1.0,
   crosshair: { ...DEFAULT_CROSSHAIR },
   keybinds: { ...DEFAULT_KEYBINDS },
+  gamepadEnabled: true,
+  gamepadSensitivity: 1.0,
 };
 
 export function createDefaultChallenges(): ChallengeProgress[] {
@@ -118,6 +123,8 @@ export function createDefaultCareer() {
     longestKillstreak: 0,
     highestWave: 0,
     weaponKills: {} as Partial<Record<WeaponId, number>>,
+    weaponStats: {} as Partial<Record<WeaponId, WeaponCareerStats>>,
+    rangeBestScores: [] as RangeBestScore[],
     survivalHighScores: [] as SurvivalHighScore[],
     challenges: createDefaultChallenges(),
   };
@@ -283,8 +290,43 @@ function sanitizeSurvivalScores(raw: unknown): SurvivalHighScore[] {
   return valid.sort((a, b) => b.wave - a.wave || b.kills - a.kills).slice(0, 5);
 }
 
+function sanitizeRangeBestScores(raw: unknown): RangeBestScore[] {
+  if (!Array.isArray(raw)) return [];
+  const bestByDrill = new Map<string, RangeBestScore>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.drillId !== 'string' || !VALID_DRILLS.has(obj.drillId)) continue;
+    const candidate: RangeBestScore = {
+      drillId: obj.drillId as RangeBestScore['drillId'],
+      score: nonNegInt(obj.score, 0),
+      accuracyPct: Math.round(clampNum(obj.accuracyPct, 0, 100, 0)),
+      dateIso: typeof obj.dateIso === 'string' ? obj.dateIso.slice(0, 10) : '2026-01-01',
+    };
+    const prev = bestByDrill.get(candidate.drillId);
+    if (!prev || candidate.score > prev.score || (candidate.score === prev.score && candidate.accuracyPct > prev.accuracyPct)) {
+      bestByDrill.set(candidate.drillId, candidate);
+    }
+  }
+  return Array.from(bestByDrill.values());
+}
+
+function sanitizeWeaponStats(raw: unknown): Partial<Record<WeaponId, WeaponCareerStats>> {
+  const out: Partial<Record<WeaponId, WeaponCareerStats>> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!VALID_WEAPON_IDS.has(k) || !v || typeof v !== 'object') continue;
+    const obj = v as Record<string, unknown>;
+    const shots = nonNegInt(obj.shots, 0);
+    const hits = Math.min(shots, nonNegInt(obj.hits, 0));
+    const headshots = Math.min(hits, nonNegInt(obj.headshots, 0));
+    out[k as WeaponId] = { shots, hits, headshots };
+  }
+  return out;
+}
+
 /**
- * Validates, clamps, and migrates any raw parsed JSON profile (v1/v2 -> v3)
+ * Validates, clamps, and migrates any raw parsed JSON profile (v1/v2/v3 -> v4)
  * into a safe SavedProfile. Pure function suitable for deterministic unit tests.
  */
 export function validateAndMigrateProfile(raw: unknown): SavedProfile {
@@ -392,6 +434,16 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
     screenShakeScale: clampNum(rawSettings.screenShakeScale, 0, 1, DEFAULT_SETTINGS.screenShakeScale),
     crosshair: sanitizeCrosshair(rawSettings.crosshair),
     keybinds: sanitizeKeybinds(rawSettings.keybinds),
+    gamepadEnabled:
+      typeof rawSettings.gamepadEnabled === 'boolean'
+        ? rawSettings.gamepadEnabled
+        : DEFAULT_SETTINGS.gamepadEnabled,
+    gamepadSensitivity: clampNum(
+      rawSettings.gamepadSensitivity,
+      0.3,
+      3.0,
+      DEFAULT_SETTINGS.gamepadSensitivity ?? 1.0
+    ),
   };
 
   return {
@@ -410,6 +462,8 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
       longestKillstreak: nonNegInt(rawCareer.longestKillstreak, 0),
       highestWave,
       weaponKills,
+      weaponStats: sanitizeWeaponStats(rawCareer.weaponStats),
+      rangeBestScores: sanitizeRangeBestScores(rawCareer.rangeBestScores),
       survivalHighScores: sanitizeSurvivalScores(rawCareer.survivalHighScores),
       challenges,
     },
@@ -540,6 +594,8 @@ export function applyMatchToProfile(
       longestKillstreak: Math.max(nonNegInt(profile.career.longestKillstreak, 0), safeLongestStreak),
       highestWave,
       weaponKills: updatedWeaponKills,
+      weaponStats: profile.career.weaponStats ?? {},
+      rangeBestScores: profile.career.rangeBestScores ?? [],
       survivalHighScores: survivalHighScores.slice(0, 5),
       challenges,
     },
@@ -548,6 +604,41 @@ export function applyMatchToProfile(
     profile: updated,
     newlyCompletedChallenges,
     challengeXpAwarded,
+  };
+}
+
+export function upsertRangeBestScore(
+  profile: SavedProfile,
+  candidate: RangeBestScore
+): { profile: SavedProfile; isNewBest: boolean } {
+  const existing = [...(profile.career.rangeBestScores ?? [])];
+  const idx = existing.findIndex((r) => r.drillId === candidate.drillId);
+  const safeCandidate: RangeBestScore = {
+    drillId: candidate.drillId,
+    score: nonNegInt(candidate.score, 0),
+    accuracyPct: Math.round(clampNum(candidate.accuracyPct, 0, 100, 0)),
+    dateIso: candidate.dateIso.slice(0, 10),
+  };
+  if (idx >= 0) {
+    const prev = existing[idx];
+    const beats =
+      safeCandidate.score > prev.score ||
+      (safeCandidate.score === prev.score && safeCandidate.accuracyPct > prev.accuracyPct);
+    if (!beats) return { profile, isNewBest: false };
+    existing[idx] = safeCandidate;
+  } else {
+    existing.push(safeCandidate);
+  }
+  return {
+    isNewBest: true,
+    profile: {
+      ...profile,
+      schemaVersion: PROFILE_SCHEMA_VERSION,
+      career: {
+        ...profile.career,
+        rangeBestScores: existing,
+      },
+    },
   };
 }
 

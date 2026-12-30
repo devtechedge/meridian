@@ -165,6 +165,26 @@ export function MatchSummary({
           </div>
         )}
 
+        {/* Challenge Completions */}
+        {summary.newlyCompletedChallenges && summary.newlyCompletedChallenges.length > 0 && (
+          <div className="bg-cyan-500/10 border border-cyan-400/40 px-4 py-3">
+            <div className="flex items-center justify-between text-[11px] font-mono-num uppercase mb-1">
+              <span className="text-cyan-300">Tactical Challenges Completed</span>
+              {summary.challengeXpAwarded ? (
+                <span className="text-amber-400 font-semibold">+{summary.challengeXpAwarded} XP</span>
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-1">
+              {summary.newlyCompletedChallenges.map((ch) => (
+                <div key={ch.id} className="flex items-center justify-between text-xs text-white">
+                  <span>{ch.label}</span>
+                  <span className="font-mono-num text-cyan-300">+{ch.xpReward} XP</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Actions */}
         <div className="flex flex-wrap gap-3 pt-1">
           <button

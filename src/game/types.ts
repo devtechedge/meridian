@@ -1,8 +1,10 @@
+import type { KeybindMap } from './core/InputManager';
+
 export type FactionId = 'helio' | 'brine';
 
 export type GameMode = 'TDM' | 'DOM' | 'HP' | 'SURVIVAL' | 'RANGE';
 
-export type MapId = 'drydock' | 'relay' | 'iron_crossing';
+export type MapId = 'drydock' | 'relay' | 'iron_crossing' | 'breakwater';
 
 export type BotDifficulty = 'recruit' | 'regular' | 'veteran' | 'apex';
 
@@ -463,6 +465,15 @@ export interface KillcamHUDState {
   isEnvironmental?: boolean;
 }
 
+export type RangeDrillId = 'free' | 'flick' | 'tracking' | 'recoil';
+
+export interface RangeBestScore {
+  drillId: Exclude<RangeDrillId, 'free'>;
+  score: number;
+  accuracyPct: number;
+  dateIso: string;
+}
+
 export interface RangeStatsHUD {
   lastDamage: number;
   lastZone: HitZone | null;
@@ -470,6 +481,10 @@ export interface RangeStatsHUD {
   dps: number;
   hits: number;
   headshots: number;
+  drillId?: RangeDrillId;
+  drillTimeRemainingSec?: number;
+  drillScore?: number;
+  drillAccuracyPct?: number;
 }
 
 export interface GameHUDState {
@@ -545,6 +560,8 @@ export interface GameHUDState {
   isSniperScoped: boolean;
   holdingBreath: boolean;
   barrelObstructed: { sx: number; sy: number } | null;
+  barrelHeat?: number; // 0..1 sustained fire heat
+  laserActive?: boolean;
   concussionAlpha: number;
   lightningFlash: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -582,6 +599,8 @@ export interface MatchSummaryData {
   previousXp: number;
   newXp: number;
   newCamosUnlocked: string[];
+  newlyCompletedChallenges?: ChallengeProgress[];
+  challengeXpAwarded?: number;
   scoreboard: EntityScoreEntry[];
 }
 
@@ -631,7 +650,15 @@ export interface UserSettings {
   hudScale: number; // 0.8..1.25
   screenShakeScale: number; // 0..1
   crosshair: CrosshairSettings;
-  keybinds: Record<string, string>;
+  keybinds: KeybindMap;
+  gamepadEnabled?: boolean;
+  gamepadSensitivity?: number; // 0.3..3.0
+}
+
+export interface WeaponCareerStats {
+  shots: number;
+  hits: number;
+  headshots: number;
 }
 
 export interface CareerStats {
@@ -645,6 +672,8 @@ export interface CareerStats {
   longestKillstreak: number;
   highestWave: number;
   weaponKills: Partial<Record<WeaponId, number>>;
+  weaponStats?: Partial<Record<WeaponId, WeaponCareerStats>>;
+  rangeBestScores?: RangeBestScore[];
   survivalHighScores: SurvivalHighScore[];
   challenges: ChallengeProgress[];
 }

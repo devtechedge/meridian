@@ -7,6 +7,7 @@ const barlowCondensed = Barlow_Condensed({
   weight: ['500', '600', '700'],
   variable: '--font-display',
   display: 'swap',
+  fallback: ['Arial Narrow', 'Impact', 'sans-serif'],
 });
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -14,6 +15,7 @@ const plusJakarta = Plus_Jakarta_Sans({
   weight: ['400', '500', '600', '700'],
   variable: '--font-sans',
   display: 'swap',
+  fallback: ['system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
 });
 
 const jetbrainsMono = JetBrains_Mono({
@@ -21,6 +23,7 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ['400', '500', '600', '700'],
   variable: '--font-mono',
   display: 'swap',
+  fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
 });
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://meridian-tau-snowy.vercel.app';

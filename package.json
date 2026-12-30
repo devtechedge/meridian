@@ -12,14 +12,12 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/game/core/Physics.test.ts src/game/core/KillcamBuffer.test.ts src/game/core/InputManager.test.ts src/game/core/ParticlePool.test.ts src/game/ai/BotController.test.ts src/game/data/weapons.test.ts src/game/data/maps.test.ts src/game/storage/Persistence.test.ts src/game/rendering/Disposal.test.ts src/game/rendering/MeshBuilders.test.ts src/game/modes/Modes.test.ts src/game/combat/WeaponSystem.test.ts",
+    "test": "node scripts/run-tests.mjs",
     "clean": "next clean"
   },
   "dependencies": {
-    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.553.0",
-    "motion": "^12.23.24",
     "next": "^15.4.9",
     "react": "^19.2.1",
     "react-dom": "^19.2.1",

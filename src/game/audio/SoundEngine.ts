@@ -1,4 +1,10 @@
 import { MaterialSurface, Vec3, WeaponClass } from '../types';
+import {
+  VoicePoolLimiter,
+  computeAmbientDuckFactor,
+  sanitizeMixerVolumes,
+} from './audioMixer';
+import type { OcclusionResult } from './occlusion';
 
 /**
  * Spatial procedural Web Audio synthesizer with:
@@ -35,7 +41,9 @@ export class SoundEngine {
   private ambientVolume = 0.6;
   private uiVolume = 0.75;
   private voiceVolume = 0.85;
+  private ambientDuckFactor = 1.0;
   private voiceEnabled = true;
+  private voicePool = new VoicePoolLimiter(26);
   private heartAccum = 0;
   private concussionTimer = 0;
   private listenerPos: Vec3 = { x: 0, y: 1.6, z: 0 };
@@ -147,27 +155,49 @@ export class SoundEngine {
     ui = this.uiVolume,
     voice = this.voiceVolume
   ): void {
-    this.masterVolume = Math.max(0, Math.min(1, master));
-    this.sfxVolume = Math.max(0, Math.min(1, sfx));
-    this.ambientVolume = Math.max(0, Math.min(1, ambient));
-    this.uiVolume = Math.max(0, Math.min(1, ui));
-    this.voiceVolume = Math.max(0, Math.min(1, voice));
+    const clean = sanitizeMixerVolumes({ master, sfx, ambient, ui, voice });
+    this.masterVolume = clean.master;
+    this.sfxVolume = clean.sfx;
+    this.ambientVolume = clean.ambient;
+    this.uiVolume = clean.ui;
+    this.voiceVolume = clean.voice;
     this.voiceEnabled = voiceCallouts;
 
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     this.masterGain?.gain.setTargetAtTime(this.masterVolume, now, 0.03);
     this.sfxGain?.gain.setTargetAtTime(this.sfxVolume, now, 0.03);
-    this.ambientGain?.gain.setTargetAtTime(this.ambientVolume, now, 0.05);
+    this.ambientGain?.gain.setTargetAtTime(this.ambientVolume * this.ambientDuckFactor, now, 0.05);
     this.uiGain?.gain.setTargetAtTime(this.uiVolume, now, 0.03);
     this.voiceGain?.gain.setTargetAtTime(this.voiceVolume, now, 0.03);
     if (this.stormGain) {
-      this.stormGain.gain.setTargetAtTime(this.ambientVolume > 0.01 ? 0.11 : 0, now, 0.08);
+      this.stormGain.gain.setTargetAtTime(
+        this.ambientVolume > 0.01 ? 0.11 * this.ambientDuckFactor : 0,
+        now,
+        0.08
+      );
     }
   }
 
-  private autoDisconnect(source: AudioScheduledSourceNode, nodes: AudioNode[]): void {
+  public setCombatIntensity(intensity01: number): void {
+    const nextDuck = computeAmbientDuckFactor(intensity01);
+    if (Math.abs(nextDuck - this.ambientDuckFactor) < 0.02) return;
+    this.ambientDuckFactor = nextDuck;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.ambientGain?.gain.setTargetAtTime(this.ambientVolume * nextDuck, now, 0.18);
+    if (this.stormGain) {
+      this.stormGain.gain.setTargetAtTime(this.ambientVolume > 0.01 ? 0.11 * nextDuck : 0, now, 0.18);
+    }
+  }
+
+  private autoDisconnect(
+    source: AudioScheduledSourceNode,
+    nodes: AudioNode[],
+    releaseVoice = false
+  ): void {
     source.onended = () => {
+      if (releaseVoice) this.voicePool.release();
       for (let i = 0; i < nodes.length; i++) {
         try {
           nodes[i].disconnect();
@@ -356,19 +386,26 @@ export class SoundEngine {
     suppressed: boolean,
     indoor: boolean,
     distanceFactor = 1.0,
-    worldPos?: Vec3
+    worldPos?: Vec3,
+    occlusion?: OcclusionResult
   ): void {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    // Always let first-person shots play; voice-limit distant AI shots
+    const mustPlay = distanceFactor >= 0.9;
+    const acquiredVoice = this.voicePool.tryAcquire();
+    if (!mustPlay && !acquiredVoice) return;
     const now = this.ctx.currentTime;
-    const vol = Math.max(0.05, Math.min(1, distanceFactor));
+    const occGain = occlusion ? occlusion.gainScale : 1.0;
+    const vol = Math.max(0.05, Math.min(1, distanceFactor * occGain));
     const jitter = 0.93 + Math.random() * 0.14;
     const panWrap = this.makePanner(worldPos);
     const dest = panWrap?.node ?? this.sfxGain;
 
-    // Distance air-absorption low-pass for distant shots (cleaned up on longest tail end)
+    // Distance air-absorption low-pass combined with ray-vs-AABB cover occlusion
     const airLP = this.ctx.createBiquadFilter();
     airLP.type = 'lowpass';
-    airLP.frequency.value = 1800 + vol * 16500;
+    const distCutoff = 1800 + Math.max(0.05, Math.min(1, distanceFactor)) * 16500;
+    airLP.frequency.value = occlusion ? Math.min(distCutoff, occlusion.lowPassHz) : distCutoff;
     airLP.connect(dest);
 
     const cleanupNodes: AudioNode[] = panWrap?.panner ? [airLP, panWrap.panner] : [airLP];
@@ -431,7 +468,11 @@ export class SoundEngine {
 
     const hasSlap = indoor && !suppressed && distanceFactor > 0.3;
     const noiseEndsAfterSlap = !hasSlap || tailDur + 0.02 >= 0.36;
-    this.autoDisconnect(noise, noiseEndsAfterSlap ? [filter, nGain, ...cleanupNodes] : [filter, nGain]);
+    this.autoDisconnect(
+      noise,
+      noiseEndsAfterSlap ? [filter, nGain, ...cleanupNodes] : [filter, nGain],
+      acquiredVoice
+    );
     noise.start(now);
     noise.stop(now + tailDur + 0.02);
 
@@ -473,6 +514,7 @@ export class SoundEngine {
 
   public playBulletWhiz(proximity = 0.7, worldPos?: Vec3): void {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    if (!this.voicePool.tryAcquire()) return;
     const now = this.ctx.currentTime;
     const vol = Math.max(0.15, Math.min(1, proximity));
     const panWrap = this.makePanner(worldPos);
@@ -491,13 +533,14 @@ export class SoundEngine {
     noise.connect(bp);
     bp.connect(g);
     g.connect(dest);
-    this.autoDisconnect(noise, panWrap?.panner ? [bp, g, panWrap.panner] : [bp, g]);
+    this.autoDisconnect(noise, panWrap?.panner ? [bp, g, panWrap.panner] : [bp, g], true);
     noise.start(now);
     noise.stop(now + 0.16);
   }
 
   public playCasingClink(surface: MaterialSurface = 'concrete', delaySec = 0.42): void {
     if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    if (!this.voicePool.tryAcquire()) return;
     const now = this.ctx.currentTime + delaySec;
     const baseFreq = surface === 'metal' ? 4200 : surface === 'wood' ? 1900 : 3100;
     for (let bounce = 0; bounce < 2; bounce++) {
@@ -510,7 +553,7 @@ export class SoundEngine {
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
       osc.connect(g);
       g.connect(this.sfxGain);
-      this.autoDisconnect(osc, [g]);
+      this.autoDisconnect(osc, [g], bounce === 1);
       osc.start(t);
       osc.stop(t + 0.048);
     }
@@ -534,6 +577,32 @@ export class SoundEngine {
     this.autoDisconnect(n, [bp, g]);
     n.start(now);
     n.stop(now + 0.13);
+  }
+
+  public playSlideScrape(surface: MaterialSurface = 'concrete'): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(surface === 'metal' ? 1650 : 780, now);
+    bp.frequency.exponentialRampToValueAtTime(surface === 'metal' ? 920 : 320, now + 0.36);
+    bp.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    n.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    this.autoDisconnect(n, [bp, g]);
+    n.start(now);
+    n.stop(now + 0.4);
+  }
+
+  public playAdsRustle(): void {
+    this.playClothRustle(0.028);
   }
 
   public playHitmarker(kind: 'hit' | 'kill' | 'headshot' | 'armor'): void {
@@ -654,7 +723,7 @@ export class SoundEngine {
     noise.stop(now + 0.11);
   }
 
-  public playExplosion(distanceFactor = 1.0, worldPos?: Vec3): void {
+  public playExplosion(distanceFactor = 1.0, worldPos?: Vec3, occlusion?: OcclusionResult): void {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
     let delay = 0;
     if (worldPos) {
@@ -668,7 +737,8 @@ export class SoundEngine {
       delay = Math.max(0, (1 - Math.max(0, Math.min(1, distanceFactor))) * 0.25);
     }
     const now = this.ctx.currentTime + delay;
-    const vol = Math.max(0.1, Math.min(1, distanceFactor));
+    const occGain = occlusion ? occlusion.gainScale : 1.0;
+    const vol = Math.max(0.1, Math.min(1, distanceFactor * occGain));
     const panWrap = this.makePanner(worldPos);
     const dest = panWrap?.node ?? this.sfxGain;
 
@@ -676,7 +746,11 @@ export class SoundEngine {
     noise.buffer = this.noiseBuffer;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(620 * (0.45 + vol * 0.55), now);
+    const baseExpCutoff = 620 * (0.45 + vol * 0.55);
+    lp.frequency.setValueAtTime(
+      occlusion ? Math.min(baseExpCutoff, Math.max(240, occlusion.lowPassHz * 0.5)) : baseExpCutoff,
+      now
+    );
     lp.frequency.exponentialRampToValueAtTime(85, now + 0.95);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.75 * vol, now);
@@ -915,6 +989,7 @@ export class SoundEngine {
     }
     this.calloutQueue = [];
     this.speakingCallout = false;
+    this.voicePool.reset();
     try {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
