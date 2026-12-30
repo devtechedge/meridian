@@ -1,5 +1,5 @@
-import { MeridianApp } from '@/src/components/MeridianApp';
+import { MeridianClient } from '@/src/components/MeridianClient';
 
 export default function HomePage() {
-  return <MeridianApp />;
+  return <MeridianClient />;
 }
