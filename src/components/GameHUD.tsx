@@ -29,6 +29,7 @@ interface GameHUDProps {
   onSkipKillcam: () => void;
   onSelectRangeDrill?: (drillId: RangeDrillId) => void;
   onResetRangeDrill?: () => void;
+  onOpenOrders?: () => void;
 }
 
 function formatClock(sec: number): string {
@@ -72,6 +73,7 @@ function GameHUDImpl({
   onSkipKillcam,
   onSelectRangeDrill,
   onResetRangeDrill,
+  onOpenOrders,
 }: GameHUDProps) {
   const safeScale = Math.max(0.8, Math.min(1.25, hudScale));
   const hcBorder = highContrastOutlines ? 'ring-1 ring-white/80' : '';
@@ -152,6 +154,18 @@ function GameHUDImpl({
             opacity: hud.concussionAlpha * 0.72,
             background:
               'radial-gradient(circle at 50% 50%, rgba(255,244,214,0.08) 28%, rgba(245,158,11,0.34) 72%, rgba(9,12,17,0.82) 100%)',
+          }}
+        />
+      )}
+
+      {/* Suppression edge tunnel pulse */}
+      {(hud.suppressionLevel ?? 0) > 0.12 && (
+        <div
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            opacity: Math.min(0.65, (hud.suppressionLevel ?? 0) * 0.7),
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 46%, rgba(15,23,42,0.85) 100%)',
           }}
         />
       )}
@@ -603,6 +617,36 @@ function GameHUDImpl({
                 <span className="text-amber-300">Denied {hud.tagsDenied ?? 0}</span>
               </div>
             )}
+            {hud.mode === 'SEARCH' && hud.searchState && (
+              <div className="flex items-center gap-3 bg-[#090C11]/88 border border-amber-500/45 px-3 py-0.5 text-[10px] font-mono-num uppercase">
+                <span className="text-amber-300">R{hud.searchState.round}/{hud.searchState.maxRounds}</span>
+                <span className="text-slate-600">·</span>
+                <span className="text-cyan-300">{hud.searchState.phase}</span>
+                {hud.searchState.bombPlantedSite && (
+                  <span className="text-red-400 font-bold">
+                    BOMB {hud.searchState.bombPlantedSite} · {Math.ceil(hud.searchState.bombTimerSec)}s
+                  </span>
+                )}
+              </div>
+            )}
+            {hud.mode === 'GUNGAME' && hud.gunGameState && (
+              <div className="flex items-center gap-3 bg-[#090C11]/88 border border-cyan-500/45 px-3 py-0.5 text-[10px] font-mono-num uppercase">
+                <span className="text-amber-300">Tier {hud.gunGameState.tier + 1}/{hud.gunGameState.maxTier + 1}</span>
+                <span className="text-slate-600">·</span>
+                <span className="text-cyan-300">Lead: {hud.gunGameState.leaderName} ({hud.gunGameState.leaderTier + 1})</span>
+              </div>
+            )}
+            {hud.activeMapEvent && (
+              <div
+                className={`px-3 py-0.5 border text-[10px] font-mono-num font-bold tracking-widest uppercase ${
+                  hud.activeMapEvent.phase === 'telegraph'
+                    ? 'bg-amber-950/90 border-amber-400 text-amber-300'
+                    : 'bg-cyan-950/90 border-cyan-400 text-cyan-200'
+                }`}
+              >
+                {hud.activeMapEvent.label} · {Math.ceil(hud.activeMapEvent.timeRemainingSec)}s
+              </div>
+            )}
           </div>
         )}
 
@@ -863,6 +907,29 @@ function GameHUDImpl({
         style={{ transform: `scale(${safeScale})`, transformOrigin: 'bottom right' }}
       >
         <div className="flex items-center gap-2 pointer-events-auto">
+          {hud.activeSquadOrder && (
+            <span className="bg-cyan-950/90 border border-cyan-400/50 px-2 py-1 text-[10px] font-mono-num text-cyan-200 uppercase">
+              Cmd: {hud.activeSquadOrder.replace('_', ' ')}
+            </span>
+          )}
+          {onOpenOrders && hud.mode !== 'RANGE' && hud.mode !== 'GUNGAME' && (
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenOrders();
+              }}
+              className="bg-[#090C11]/88 border border-white/15 px-2 py-1 text-[10px] font-mono-num text-amber-300 hover:border-amber-400 uppercase cursor-pointer"
+            >
+              Orders
+            </button>
+          )}
+          {hud.fireMode && (
+            <span className="bg-[#090C11]/88 border border-white/15 px-2 py-1 text-[10px] font-mono-num text-slate-200 uppercase">
+              {hud.fireMode}
+            </span>
+          )}
           {hud.laserActive && (
             <span className="bg-emerald-950/90 border border-emerald-400/60 px-2 py-1 text-[10px] font-mono-num font-bold tracking-wider text-emerald-300 uppercase">
               Laser

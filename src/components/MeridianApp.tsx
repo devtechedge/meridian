@@ -5,12 +5,14 @@ import { GameEngine } from '../game/core/GameEngine';
 import { MAP_LIST } from '../game/data/maps';
 import {
   applyMatchToProfile,
+  applyPrestigeReset,
   createDefaultProfile,
   loadProfile,
   resetCareerProfile,
   saveProfile,
   upsertRangeBestScore,
 } from '../game/storage/Persistence';
+import { FullMatchReplay } from '../game/core/ReplayTheater';
 import {
   AppScreen,
   BotDifficulty,
@@ -30,7 +32,10 @@ import { KillcamBar } from './KillcamBar';
 import { MainMenu } from './MainMenu';
 import { MatchSummary } from './MatchSummary';
 import { PauseOverlay } from './PauseOverlay';
+import { RadialOrderWheel } from './RadialOrderWheel';
+import { ReplayModal } from './ReplayModal';
 import { Scoreboard } from './Scoreboard';
+import { SearchBuyOverlay } from './SearchBuyOverlay';
 import { SettingsModal } from './SettingsModal';
 import { TouchControls, VirtualAction } from './TouchControls';
 
@@ -49,6 +54,9 @@ export function MeridianApp() {
   const [showScoreboard, setShowScoreboard] = useState(false);
   const [summary, setSummary] = useState<MatchSummaryData | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [showReplay, setShowReplay] = useState(false);
+  const [loadedReplay, setLoadedReplay] = useState<FullMatchReplay | null>(null);
+  const [showOrders, setShowOrders] = useState(false);
 
   const profileRef = useRef(profile);
   useEffect(() => {
@@ -131,6 +139,7 @@ export function MeridianApp() {
             newlyCompletedChallenges,
             challengeXpAwarded,
           });
+          setLoadedReplay(engine.getLastMatchReplay());
           setScreen('summary');
           setPaused(false);
         },
@@ -399,8 +408,34 @@ export function MeridianApp() {
           onSkipKillcam={() => engineRef.current?.skipKillcam()}
           onSelectRangeDrill={(drillId) => engineRef.current?.setRangeDrill(drillId)}
           onResetRangeDrill={() => engineRef.current?.resetRangeDrill()}
+          onOpenOrders={() => setShowOrders(true)}
         />
       )}
+
+      {/* Search & Destroy Buy Overlay */}
+      {screen === 'playing' && hud?.mode === 'SEARCH' && hud.searchState?.phase === 'buy' && (
+        <SearchBuyOverlay
+          visible
+          round={hud.searchState.round}
+          credits={hud.searchState.buyCredits}
+          defuseKitOwned={hud.searchState.defuseKitOwned}
+          onBuy={(itemId) => {
+            const ok = engineRef.current?.purchaseSearchItem(itemId);
+            showToast(ok ? `Equipped ${itemId.replace('_', ' ')}` : 'Insufficient credits or already owned');
+          }}
+        />
+      )}
+
+      {/* Tactical Squad Order Wheel */}
+      <RadialOrderWheel
+        visible={screen === 'playing' && showOrders}
+        onIssueOrder={(order) => {
+          engineRef.current?.issueSquadOrder(order);
+          showToast(`Squad order: ${order.replace('_', ' ').toUpperCase()}`);
+          setShowOrders(false);
+        }}
+        onClose={() => setShowOrders(false)}
+      />
 
       {/* Mobile Touch Controls (auto-hidden on fine-pointer desktops) */}
       {screen === 'playing' && !hud?.killcam?.active && (
@@ -486,7 +521,26 @@ export function MeridianApp() {
         profile={profile}
         onUpdateCallsign={handleUpdateCallsign}
         onResetCareer={handleResetCareer}
+        onPrestige={() => {
+          const updated = applyPrestigeReset(profileRef.current);
+          profileRef.current = updated;
+          setProfile(updated);
+          persistProfile(updated);
+          showToast(`Entered Prestige ${updated.career.prestige ?? 1}`);
+        }}
+        onOpenReplay={() => setShowReplay(true)}
         onClose={closeModal}
+      />
+
+      {/* Full-Match Replay Theater */}
+      <ReplayModal
+        visible={showReplay}
+        replay={loadedReplay}
+        onImportReplay={(r) => {
+          setLoadedReplay(r);
+          showToast(`Loaded replay (${r.frames.length} keyframes)`);
+        }}
+        onClose={() => setShowReplay(false)}
       />
 
       {/* Settings Modal */}

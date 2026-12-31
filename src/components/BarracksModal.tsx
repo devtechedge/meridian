@@ -11,14 +11,27 @@ interface BarracksModalProps {
   profile: SavedProfile;
   onUpdateCallsign: (callsign: string) => void;
   onResetCareer: () => void;
+  onPrestige?: () => void;
+  onOpenReplay?: () => void;
   onClose: () => void;
 }
+
+const MEDAL_LABELS: Record<string, string> = {
+  VANGUARD_5: 'Vanguard (5 Streak)',
+  UNSTOPPABLE_10: 'Unstoppable (10)',
+  DEADEYE: 'Deadeye (5 HS)',
+  UNTOUCHED: 'Untouched (Flawless)',
+  BREACH_ACE: 'Breach Ace (S&D Win)',
+  ESCALATION_MASTER: 'Escalation Master',
+};
 
 export function BarracksModal({
   visible,
   profile,
   onUpdateCallsign,
   onResetCareer,
+  onPrestige,
+  onOpenReplay,
   onClose,
 }: BarracksModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
@@ -113,6 +126,7 @@ export function BarracksModal({
             <div className="flex-1 sm:max-w-xs">
               <div className="flex items-baseline justify-between mb-1">
                 <span className="font-display text-2xl font-bold text-amber-400">
+                  {(career.prestige ?? 0) > 0 ? `P${career.prestige} · ` : ''}
                   {isMaxRank ? 'MAX RANK 55' : `RANK ${career.rank}`}
                 </span>
                 <span className="font-mono-num text-xs text-slate-400">
@@ -121,6 +135,26 @@ export function BarracksModal({
               </div>
               <div className="h-2 bg-slate-800 overflow-hidden">
                 <div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${xpPct}%` }} />
+              </div>
+              <div className="flex items-center justify-end gap-2 mt-2">
+                {onOpenReplay && (
+                  <button
+                    type="button"
+                    onClick={onOpenReplay}
+                    className="px-2.5 py-1 text-[10px] font-mono-num uppercase border border-cyan-500/50 text-cyan-300 hover:bg-cyan-950/60 cursor-pointer"
+                  >
+                    Replay Theater
+                  </button>
+                )}
+                {onPrestige && career.rank >= 10 && (
+                  <button
+                    type="button"
+                    onClick={onPrestige}
+                    className="px-2.5 py-1 text-[10px] font-mono-num uppercase border border-amber-400/60 text-amber-300 hover:bg-amber-950/60 cursor-pointer"
+                  >
+                    Prestige +1
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -270,6 +304,54 @@ export function BarracksModal({
                 No Fracture Protocol runs recorded yet. Deploy in Fracture mode to set a record.
               </div>
             )}
+          </div>
+
+          {/* Per-Map Win Rates & Earned Medals */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase mb-2">
+                Sector Win Rates
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {(['drydock', 'relay', 'iron_crossing', 'breakwater'] as const).map((mid) => {
+                  const st = career.mapStats?.[mid] ?? { matches: 0, wins: 0 };
+                  const pct = st.matches > 0 ? Math.round((st.wins / st.matches) * 100) : 0;
+                  return (
+                    <div
+                      key={mid}
+                      className="flex items-center justify-between bg-slate-900/50 border border-white/8 px-3 py-1.5 text-xs font-mono-num"
+                    >
+                      <span className="text-slate-200 uppercase">{MAPS[mid]?.name ?? mid}</span>
+                      <span className="text-cyan-300">
+                        {st.wins}W / {st.matches}M ({pct}%)
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase mb-2">
+                Commendation Medals
+              </div>
+              {career.medals && career.medals.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {career.medals.map((m) => (
+                    <span
+                      key={m}
+                      className="px-2 py-1 bg-amber-500/15 border border-amber-400/45 text-[10px] font-mono-num text-amber-300 uppercase"
+                    >
+                      {MEDAL_LABELS[m] ?? m}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="bg-slate-900/40 border border-white/8 px-3 py-2 text-xs font-mono-num text-slate-500">
+                  Earn medals through killstreaks, headshots, and mode victories.
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Firing Range Best Scores */}

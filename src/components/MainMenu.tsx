@@ -28,6 +28,8 @@ const MODES: Array<{ id: GameMode; label: string; desc: string }> = [
   { id: 'DOM', label: 'Dom.', desc: 'Capture A, B, C beacons' },
   { id: 'HP', label: 'Hardpoint', desc: 'Rotating 45s zone' },
   { id: 'KC', label: 'Kill Conf.', desc: 'Confirm enemy dog tags' },
+  { id: 'SEARCH', label: 'S&D', desc: '1-life bomb rounds to 6' },
+  { id: 'GUNGAME', label: 'Gun Game', desc: '8-weapon escalation ladder' },
   { id: 'SURVIVAL', label: 'Fracture', desc: 'Wave survival & economy' },
 ];
 
@@ -212,7 +214,7 @@ export function MainMenu({
                 {currentMode.desc}
               </span>
             </div>
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
               {MODES.map((m) => (
                 <button
                   key={m.id}

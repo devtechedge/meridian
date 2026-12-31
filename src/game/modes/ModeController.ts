@@ -27,6 +27,18 @@ export interface ModeKillEvent {
   infectedType?: InfectedType;
 }
 
+export interface ModeActorState {
+  id: string;
+  faction: FactionId;
+  alive: boolean;
+}
+
+export interface ModeResult {
+  ended: boolean;
+  winner: FactionId | 'draw' | null;
+  reason?: string;
+}
+
 export interface ModeVictoryResult {
   ended: boolean;
   winner: FactionId | 'draw' | null;

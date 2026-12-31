@@ -66,7 +66,14 @@ export function MatchSummary({
         <div className="flex flex-col sm:flex-row sm:items-end justify-between border-b border-white/12 pb-4 gap-3">
           <div>
             <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase">
-              {mapName} · {summary.mode === 'KC' ? 'KILL CONFIRMED' : summary.mode}
+              {mapName} ·{' '}
+              {summary.mode === 'KC'
+                ? 'KILL CONFIRMED'
+                : summary.mode === 'SEARCH'
+                  ? 'SEARCH & DESTROY'
+                  : summary.mode === 'GUNGAME'
+                    ? 'ESCALATION'
+                    : summary.mode}
             </div>
             <h2
               id="summary-dialog-title"

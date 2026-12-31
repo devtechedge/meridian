@@ -5,6 +5,11 @@ import {
   sanitizeMixerVolumes,
 } from './audioMixer';
 import type { OcclusionResult } from './occlusion';
+import {
+  playBlastTinnitusShelf,
+  playRadioChatterBurst,
+  playSupersonicBulletCrack,
+} from './RadioChatterSynth';
 
 /**
  * Spatial procedural Web Audio synthesizer with:
@@ -1141,6 +1146,24 @@ export class SoundEngine {
     if (this.calloutQueue.length >= 3) this.calloutQueue.shift();
     this.calloutQueue.push({ text, faction });
     this.pumpCalloutQueue();
+  }
+
+  public playRadioChatter(seed = 1): void {
+    if (!this.ctx || !this.sfxGain) return;
+    if (this.ctx.state !== 'running') return;
+    playRadioChatterBurst(this.ctx, this.sfxGain, this.sfxVolume * 0.85, seed);
+  }
+
+  public playSupersonicCrack(pan = 0): void {
+    if (!this.ctx || !this.sfxGain) return;
+    if (this.ctx.state !== 'running') return;
+    playSupersonicBulletCrack(this.ctx, this.sfxGain, this.sfxVolume * 0.85, pan);
+  }
+
+  public playBlastTinnitus(intensity = 0.65): void {
+    if (!this.ctx || !this.sfxGain) return;
+    if (this.ctx.state !== 'running') return;
+    playBlastTinnitusShelf(this.ctx, this.sfxGain, this.sfxVolume, intensity);
   }
 
   public dispose(): void {

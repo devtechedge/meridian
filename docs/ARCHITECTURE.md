@@ -21,20 +21,28 @@ app/page.tsx (Next.js Server Entry)
                     ├── combat/WeaponSystem.ts      — Recoil/ballistics metrics & muzzle transforms
                     ├── combat/BallisticsRuntime.ts — Grenade bounce integration, smoke occlusion, blast falloff
                     ├── combat/ScorestreakRuntime.ts — Recon patrol, turret selection, orbital rod kinematics
-                    ├── modes/*                     — TdmMode, DominationMode, HardpointMode, SurvivalMode, RangeMode
+                    ├── sim/*                       — Deterministic 60 Hz SimulationKernel, SeededRng, BallisticsEngine, DestructionRuntime, CombatResolver, ActorStateMachine
+                    ├── core/ReplayTheater.ts       — 12 Hz full-match replay recorder, kill chapters, JSON import/export
+                    ├── modes/*                     — TdmMode, DominationMode, HardpointMode, KillConfirmedMode, SurvivalMode, SearchAndDestroyMode, GunGameMode, RangeMode
                     ├── ai/BotController.ts         — A* pathfinding, difficulty profiles, archetype gear, blackboard
                     ├── ai/AISystem.ts              — Squad tactics, inertia-damped yaw tracking, flank node picker
+                    ├── ai/SquadDirector.ts         — Dynamic roles, spatial death heatmap, suppression pinning, radial squad orders
                     ├── audio/SoundEngine.ts        — Procedural Web Audio, convolution reverb, HRTF panning
+                    ├── audio/RadioChatterSynth.ts  — Procedural radio squelch bursts, supersonic bullet crack, blast tinnitus
                     ├── audio/audioMixer.ts         — Volume sanitization, combat ambient ducking, voice pooling
                     ├── audio/occlusion.ts          — Ray-vs-AABB cover muffling estimator
                     ├── world/MapSceneBuilder.ts    — Procedural arena dressing, instanced props, rotating landmarks
+                    ├── world/MapEventDirector.ts   — Mid-match signature map events (crane drop, freight train, storm surge, EMP)
                     ├── world/AtmosphereSystem.ts   — Static Surge storm ramp, wetness, wind, lightning/thunder
                     ├── rendering/TextureFactory.ts — Cached procedural PBR textures, GLSL rain-ripple puddles, wetness
                     ├── rendering/MeshBuilders.ts   — Composite firearms, articulated arms, operators, props
+                    ├── rendering/PostProcessor.ts  — Single-pass HDR bloom, per-map filmic grading, ADS DoF, droplets
+                    ├── rendering/DynamicLightPool.ts — Pre-allocated pooled dynamic point lights for shots & blasts
+                    ├── rendering/ProceduralIK.ts   — Analytical 2-bone IK solver, foot grounding, ragdoll settlement
                     ├── rendering/QualityGovernor.ts — Adaptive frame-time pixel ratio / rain / particle governor
                     ├── rendering/Disposal.ts       — Shared-safe recursive GPU disposal
-                    ├── data/maps.ts & weapons.ts   — 4 combat maps + Range, nav graphs, 8 weapons, camos
-                    └── storage/Persistence.ts      — Versioned (v4) localStorage validation & v1/v2/v3→v4 migration
+                    ├── data/maps.ts, weapons.ts & blueprints.ts — 4 combat maps + Range, 8 weapons, MRDN share codes
+                    └── storage/Persistence.ts      — Versioned (v5) localStorage validation & v1/v2/v3/v4→v5 migration
 ```
 
 ## Client/Server Split
@@ -52,4 +60,4 @@ app/page.tsx (Next.js Server Entry)
 
 - All browser APIs remain strictly client-side under `'use client'`.
 - `GameEngine` binds and removes window/document/WebGL listeners symmetrically on `dispose()`, including `webglcontextlost` and `webglcontextrestored`.
-- `Persistence.ts` validates and migrates saved profiles to `schemaVersion: 4`, clamping numeric sliders, preserving `breakwater` records, tracking `weaponStats` and `rangeBestScores`, and verifying all IDs against allow-lists.
+- `Persistence.ts` validates and migrates saved profiles to `schemaVersion: 5`, clamping numeric sliders, preserving `breakwater` records, tracking `weaponStats`, `rangeBestScores`, per-map `mapStats`, `medals`, `prestige`, `savedReplays`, and Gunsmith wear/reticle fields, verifying all IDs against allow-lists.

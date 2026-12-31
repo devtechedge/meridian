@@ -411,6 +411,24 @@ export class TextureFactory {
       case 'brick':
         mat = this.buildBrickMaterial();
         break;
+      case 'drywall':
+        mat = (this.getSurfaceMaterial('concrete') as THREE.MeshStandardMaterial).clone();
+        mat.color.set('#c6c3bb');
+        mat.roughness = 0.94;
+        mat.metalness = 0.02;
+        break;
+      case 'sheet_metal':
+        mat = (this.getSurfaceMaterial('metal') as THREE.MeshStandardMaterial).clone();
+        mat.color.set('#8f99a3');
+        mat.roughness = 0.42;
+        mat.metalness = 0.78;
+        break;
+      case 'armored_steel':
+        mat = (this.getSurfaceMaterial('metal') as THREE.MeshStandardMaterial).clone();
+        mat.color.set('#3f4852');
+        mat.roughness = 0.36;
+        mat.metalness = 0.88;
+        break;
     }
 
     this.materialCache.set(surface, mat);

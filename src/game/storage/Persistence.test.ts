@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   PROFILE_SCHEMA_VERSION,
   applyMatchToProfile,
+  applyPrestigeReset,
   createDefaultProfile,
   resetCareerProfile,
   saveProfile,
@@ -125,7 +126,7 @@ test('validateAndMigrateProfile upgrades v2 profile to v3 with sanitized accessi
   };
 
   const migrated = validateAndMigrateProfile(v2);
-  assert.equal(migrated.schemaVersion, 4);
+  assert.equal(migrated.schemaVersion, PROFILE_SCHEMA_VERSION);
   assert.equal(migrated.settings.colorblindMode, 'deuteranopia');
   assert.equal(migrated.settings.hudScale, 1.25);
   assert.equal(migrated.settings.screenShakeScale, 0);
@@ -255,7 +256,7 @@ test('validateAndMigrateProfile upgrades v3 to v4 with breakwater scores, weapon
     },
   };
   const migrated = validateAndMigrateProfile(v3);
-  assert.equal(migrated.schemaVersion, 4);
+  assert.equal(migrated.schemaVersion, PROFILE_SCHEMA_VERSION);
   assert.equal(migrated.settings.gamepadEnabled, false);
   assert.equal(migrated.settings.gamepadSensitivity, 3.0);
   assert.equal(migrated.career.survivalHighScores[0]?.mapId, 'breakwater');
@@ -281,4 +282,74 @@ test('validateAndMigrateProfile upgrades v3 to v4 with breakwater scores, weapon
   });
   assert.equal(worse.isNewBest, false);
   assert.equal(worse.profile.career.rangeBestScores?.[0]?.score, 31);
+});
+
+test('validateAndMigrateProfile upgrades v4 to v5 with wear, reticle, mapStats, medals, savedReplays, and prestige reset', () => {
+  const v4 = {
+    schemaVersion: 4,
+    callsign: 'MERIDIAN-V5',
+    loadouts: [
+      {
+        name: 'PRIMARY',
+        primaryWeapon: 'ar41_vexor',
+        secondaryWeapon: 'pistol_kestrel45',
+        camo: 'matte_carbon',
+        weaponWear: 1.7,
+        reticleShape: 'chevron',
+        reticleColor: '#22d3ee',
+        tactical: 'flash',
+        attachments: { optic: 'iron', muzzle: 'standard', barrel: 'standard', underbarrel: 'none', magazine: 'standard' },
+      },
+    ],
+    career: {
+      rank: 12,
+      xp: 12500,
+      prestige: 1,
+      mapStats: {
+        drydock: { matches: 5, wins: 3, kills: 42, deaths: 19 },
+        invalid_map: { matches: 9, wins: 9, kills: 9, deaths: 9 },
+      },
+      medals: ['VANGUARD_5', 123],
+    },
+    savedReplays: [
+      { id: 'rpl_1', mode: 'TDM', mapId: 'drydock', dateIso: '2026-12-01', durationSec: 120, playerKills: 14, playerDeaths: 4, victory: true },
+    ],
+  };
+
+  const migrated = validateAndMigrateProfile(v4);
+  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.loadouts[0].weaponWear, 1);
+  assert.equal(migrated.loadouts[0].reticleShape, 'chevron');
+  assert.equal(migrated.loadouts[0].reticleColor, '#22d3ee');
+  assert.equal(migrated.career.mapStats?.drydock?.wins, 3);
+  assert.equal((migrated.career.mapStats as Record<string, unknown>).invalid_map, undefined);
+  assert.deepEqual(migrated.career.medals, ['VANGUARD_5']);
+  assert.equal(migrated.savedReplays?.length, 1);
+
+  const matchRes = applyMatchToProfile(
+    migrated,
+    {
+      victory: true,
+      mode: 'GUNGAME',
+      mapId: 'breakwater',
+      playerKills: 11,
+      playerDeaths: 0,
+      playerHeadshots: 6,
+      playerLongestStreak: 11,
+      waveReached: 0,
+      xpEarned: 1500,
+    },
+    {}
+  );
+  assert.ok(matchRes.profile.career.medals?.includes('UNSTOPPABLE_10'));
+  assert.ok(matchRes.profile.career.medals?.includes('DEADEYE'));
+  assert.ok(matchRes.profile.career.medals?.includes('UNTOUCHED'));
+  assert.ok(matchRes.profile.career.medals?.includes('ESCALATION_MASTER'));
+  assert.equal(matchRes.profile.career.mapStats?.breakwater?.wins, 1);
+
+  const prestiged = applyPrestigeReset(matchRes.profile);
+  assert.equal(prestiged.career.prestige, 2);
+  assert.equal(prestiged.career.rank, 1);
+  assert.equal(prestiged.career.xp, 0);
+  assert.equal(prestiged.loadouts[0].reticleShape, 'chevron');
 });

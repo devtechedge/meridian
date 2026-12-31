@@ -19,11 +19,14 @@ import {
   computeWeaponComparisonDelta,
   sampleFalloffCurve,
 } from '../game/combat/WeaponSystem';
+import { estimateBallisticDropMeters } from '../game/sim/BallisticsEngine';
+import { decodeBlueprintCode, encodeBlueprintCode } from '../game/data/blueprints';
 import {
   AttachmentSelection,
   CamoId,
   LoadoutSlot,
   PerkId,
+  ReticleShape,
   TacticalId,
   WeaponId,
 } from '../game/types';
@@ -61,6 +64,8 @@ export function GunsmithModal({
   onClose,
 }: GunsmithModalProps) {
   const [tab, setTab] = useState<GunsmithTab>('attachments');
+  const [blueprintInput, setBlueprintInput] = useState('');
+  const [blueprintStatus, setBlueprintStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -379,6 +384,10 @@ export function GunsmithModal({
                     points={modPts}
                   />
                 </svg>
+                <div className="flex justify-between font-mono-num text-[9px] text-cyan-300/80">
+                  <span>DROP 50m: {Math.round(estimateBallisticDropMeters(50, stats.bulletVelocity, weaponDef.weaponClass) * 100)}cm</span>
+                  <span>100m: {Math.round(estimateBallisticDropMeters(100, stats.bulletVelocity, weaponDef.weaponClass) * 100)}cm</span>
+                </div>
               </div>
             </div>
           </div>
@@ -565,57 +574,186 @@ export function GunsmithModal({
               )}
 
               {tab === 'camo' && (
-                <div className="grid grid-cols-2 gap-3">
-                  {(Object.keys(CAMOS) as CamoId[]).map((cid) => {
-                    const camo = CAMOS[cid];
-                    const unlocked = isCamoUnlocked(cid, killsForWeapon);
-                    const active = slot.camo === cid;
-                    const progressPct =
-                      camo.unlockKills > 0
-                        ? Math.max(0, Math.min(100, (killsForWeapon / camo.unlockKills) * 100))
-                        : 100;
-                    return (
-                      <button
-                        key={cid}
-                        type="button"
-                        disabled={!unlocked}
-                        onClick={() => onUpdateLoadout(safeIndex, { ...slot, camo: cid })}
-                        className={`text-left p-3 border transition-colors ${
-                          active
-                            ? 'border-amber-400 bg-amber-500/15'
-                            : unlocked
-                              ? 'border-white/12 bg-slate-900/60 hover:border-white/30 cursor-pointer'
-                              : 'border-white/5 bg-slate-950/60 opacity-65 cursor-not-allowed'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 mb-2">
-                          <div
-                            className="w-10 h-10 border border-white/20 shrink-0"
-                            style={{
-                              background: `linear-gradient(135deg, ${camo.primaryHex} 0%, ${camo.secondaryHex} 60%, ${camo.accentHex} 100%)`,
-                            }}
-                          />
-                          <div className="min-w-0">
-                            <div className="font-display text-lg font-bold text-white leading-none truncate">
-                              {camo.name}
-                            </div>
-                            <div className="text-[11px] font-mono-num text-slate-400 mt-1 flex items-center gap-1">
-                              {!unlocked && <Lock className="w-3 h-3 shrink-0" />}
-                              {unlocked
-                                ? 'UNLOCKED'
-                                : `${killsForWeapon}/${camo.unlockKills} KILLS`}
+                <div className="flex flex-col gap-5">
+                  <div className="grid grid-cols-2 gap-3">
+                    {(Object.keys(CAMOS) as CamoId[]).map((cid) => {
+                      const camo = CAMOS[cid];
+                      const unlocked = isCamoUnlocked(cid, killsForWeapon);
+                      const active = slot.camo === cid;
+                      const progressPct =
+                        camo.unlockKills > 0
+                          ? Math.max(0, Math.min(100, (killsForWeapon / camo.unlockKills) * 100))
+                          : 100;
+                      return (
+                        <button
+                          key={cid}
+                          type="button"
+                          disabled={!unlocked}
+                          onClick={() => onUpdateLoadout(safeIndex, { ...slot, camo: cid })}
+                          className={`text-left p-3 border transition-colors ${
+                            active
+                              ? 'border-amber-400 bg-amber-500/15'
+                              : unlocked
+                                ? 'border-white/12 bg-slate-900/60 hover:border-white/30 cursor-pointer'
+                                : 'border-white/5 bg-slate-950/60 opacity-65 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 mb-2">
+                            <div
+                              className="w-10 h-10 border border-white/20 shrink-0"
+                              style={{
+                                background: `linear-gradient(135deg, ${camo.primaryHex} 0%, ${camo.secondaryHex} 60%, ${camo.accentHex} 100%)`,
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <div className="font-display text-lg font-bold text-white leading-none truncate">
+                                {camo.name}
+                              </div>
+                              <div className="text-[11px] font-mono-num text-slate-400 mt-1 flex items-center gap-1">
+                                {!unlocked && <Lock className="w-3 h-3 shrink-0" />}
+                                {unlocked
+                                  ? 'UNLOCKED'
+                                  : `${killsForWeapon}/${camo.unlockKills} KILLS`}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        <div className="h-1 bg-slate-800 overflow-hidden">
-                          <div
-                            className={unlocked ? 'h-full bg-cyan-400' : 'h-full bg-amber-400'}
-                            style={{ width: `${progressPct}%` }}
-                          />
-                        </div>
+                          <div className="h-1 bg-slate-800 overflow-hidden">
+                            <div
+                              className={unlocked ? 'h-full bg-cyan-400' : 'h-full bg-amber-400'}
+                              style={{ width: `${progressPct}%` }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Surface Wear & Scratch Slider */}
+                  <div className="bg-slate-900/60 border border-white/10 p-3 flex flex-col gap-2">
+                    <div className="flex justify-between text-[11px] font-mono-num uppercase">
+                      <span className="text-slate-400">Finish Wear</span>
+                      <span className="text-amber-300">
+                        {(slot.weaponWear ?? 0) < 0.15
+                          ? 'Factory New'
+                          : (slot.weaponWear ?? 0) < 0.5
+                            ? 'Field-Tested'
+                            : 'Battle-Scarred'}{' '}
+                        ({Math.round((slot.weaponWear ?? 0) * 100)}%)
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Weapon finish wear"
+                      min={0}
+                      max={100}
+                      value={Math.round((slot.weaponWear ?? 0) * 100)}
+                      onChange={(e) =>
+                        onUpdateLoadout(safeIndex, {
+                          ...slot,
+                          weaponWear: Number(e.target.value) / 100,
+                        })
+                      }
+                      className="w-full accent-amber-400 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Custom Optic Reticle Shape & Color */}
+                  <div className="bg-slate-900/60 border border-white/10 p-3 flex flex-col gap-2.5">
+                    <div className="text-[11px] font-mono-num text-slate-400 uppercase">
+                      Optic Reticle
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(['dot', 'chevron', 'cross', 'circle_dot'] as ReticleShape[]).map((rs) => (
+                        <button
+                          key={rs}
+                          type="button"
+                          onClick={() => onUpdateLoadout(safeIndex, { ...slot, reticleShape: rs })}
+                          className={`py-1.5 text-[10px] font-mono-num uppercase border cursor-pointer ${
+                            (slot.reticleShape ?? 'dot') === rs
+                              ? 'bg-cyan-500 text-slate-950 border-cyan-200 font-bold'
+                              : 'bg-slate-950/70 text-slate-300 border-white/12'
+                          }`}
+                        >
+                          {rs.replace('_', ' ')}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {['#f59e0b', '#22d3ee', '#4ade80', '#f87171', '#f8fafc'].map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          aria-label={`Set reticle color ${hex}`}
+                          onClick={() => onUpdateLoadout(safeIndex, { ...slot, reticleColor: hex })}
+                          className={`w-6 h-6 border cursor-pointer ${
+                            (slot.reticleColor ?? '#f59e0b') === hex
+                              ? 'border-white scale-110'
+                              : 'border-white/25'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* MRDN Blueprint Share Code */}
+                  <div className="bg-slate-900/60 border border-white/10 p-3 flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-mono-num text-slate-400 uppercase">
+                        Loadout Blueprint Code
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const code = encodeBlueprintCode(slot);
+                          setBlueprintInput(code);
+                          navigator.clipboard?.writeText(code).catch(() => {});
+                          setBlueprintStatus('Blueprint copied.');
+                        }}
+                        className="px-2 py-0.5 text-[10px] font-mono-num uppercase border border-cyan-500/50 text-cyan-300 hover:bg-cyan-950/50 cursor-pointer"
+                      >
+                        Copy Code
                       </button>
-                    );
-                  })}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        aria-label="Blueprint share code"
+                        placeholder="MRDN-ar41_vexor-..."
+                        value={blueprintInput}
+                        onChange={(e) => setBlueprintInput(e.target.value)}
+                        className="flex-1 bg-slate-950 border border-white/15 px-2.5 py-1 text-[11px] font-mono-num text-slate-200 focus:outline-none focus:border-amber-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const decoded = decodeBlueprintCode(blueprintInput);
+                          if (!decoded) {
+                            setBlueprintStatus('Invalid MRDN code.');
+                            return;
+                          }
+                          onUpdateLoadout(safeIndex, {
+                            ...slot,
+                            primaryWeapon: decoded.primaryWeapon,
+                            attachments: decoded.attachments,
+                            camo: isCamoUnlocked(decoded.camo, weaponKills[decoded.primaryWeapon] ?? 0)
+                              ? decoded.camo
+                              : 'matte_carbon',
+                            weaponWear: decoded.weaponWear,
+                            reticleShape: decoded.reticleShape,
+                            reticleColor: decoded.reticleColor,
+                          });
+                          setBlueprintStatus('Blueprint imported.');
+                        }}
+                        className="px-3 py-1 text-[10px] font-mono-num uppercase bg-amber-500 text-slate-950 font-bold cursor-pointer"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                    {blueprintStatus && (
+                      <div className="text-[10px] font-mono-num text-cyan-300">{blueprintStatus}</div>
+                    )}
+                  </div>
                 </div>
               )}
 

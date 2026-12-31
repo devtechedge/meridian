@@ -120,7 +120,11 @@ export function Scoreboard({
               ? 'Firing Range Telemetry'
               : mode === 'KC'
                 ? 'Match Scoreboard · Kill Confirmed'
-                : `Match Scoreboard · ${mode}`}
+                : mode === 'SEARCH'
+                  ? 'Match Scoreboard · Search & Destroy'
+                  : mode === 'GUNGAME'
+                    ? 'Match Scoreboard · Escalation'
+                    : `Match Scoreboard · ${mode}`}
           </h2>
           <span className="text-xs font-mono-num text-slate-400">HOLD TAB</span>
         </div>

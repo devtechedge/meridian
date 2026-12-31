@@ -2,9 +2,17 @@ import type { KeybindMap } from './core/InputManager';
 
 export type FactionId = 'helio' | 'brine';
 
-export type GameMode = 'TDM' | 'DOM' | 'HP' | 'KC' | 'SURVIVAL' | 'RANGE';
+export type GameMode = 'TDM' | 'DOM' | 'HP' | 'KC' | 'SURVIVAL' | 'SEARCH' | 'GUNGAME' | 'RANGE';
 
 export type MapId = 'drydock' | 'relay' | 'iron_crossing' | 'breakwater';
+
+export type FireMode = 'auto' | 'burst' | 'semi';
+
+export type ReticleShape = 'dot' | 'chevron' | 'cross' | 'circle_dot';
+
+export type SquadOrderId = 'push' | 'hold' | 'flank_left' | 'flank_right' | 'regroup' | 'suppress';
+
+export type MapEventId = 'crane_drop' | 'storm_surge_wave' | 'freight_train' | 'emp_pulse';
 
 export type BotDifficulty = 'recruit' | 'regular' | 'veteran' | 'apex';
 
@@ -67,9 +75,18 @@ export type MaterialSurface =
   | 'wood'
   | 'glass'
   | 'conduit'
-  | 'brick';
+  | 'brick'
+  | 'drywall'
+  | 'sheet_metal'
+  | 'armored_steel';
 
-export type DestructibleKind = 'glass' | 'crate' | 'barrier' | 'conduit';
+export type DestructibleKind =
+  | 'glass'
+  | 'crate'
+  | 'barrier'
+  | 'conduit'
+  | 'fuel_barrel'
+  | 'junction_box';
 
 export type HitZone = 'head' | 'upper_torso' | 'lower_torso' | 'limb';
 
@@ -96,6 +113,9 @@ export interface LoadoutSlot {
   camo: CamoId;
   perks: [PerkId, PerkId, PerkId];
   tactical: TacticalId;
+  weaponWear?: number; // 0 (Factory New) .. 1 (Battle-Scarred)
+  reticleShape?: ReticleShape;
+  reticleColor?: string;
 }
 
 export interface WeaponStats {
@@ -119,6 +139,8 @@ export interface WeaponStats {
   penetrationPower: number; // 0..1
   wallbangMultiplier: number;
   armorMultiplier: number;
+  fireModes?: FireMode[];
+  weightKg?: number;
 }
 
 export interface WeaponDefinition {
@@ -230,6 +252,27 @@ export interface DestructibleDef {
   hp: number;
 }
 
+export interface BlastDoorDef {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  slideAxis: 'x' | 'z';
+  slideDistance: number;
+  breachable?: boolean;
+}
+
+export interface MapEventDef {
+  id: MapEventId;
+  label: string;
+  triggerAtSec: number;
+  telegraphSec: number;
+  activeSec: number;
+}
+
 export interface NavNode {
   id: string;
   x: number;
@@ -309,6 +352,9 @@ export interface MapDefinition {
   showcaseOperatorPos: Vec3;
   showcaseOperatorYaw: number;
   indoorZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; maxY: number }>;
+  bombSites?: Array<{ id: 'A' | 'B'; x: number; y: number; z: number; radius: number }>;
+  doors?: BlastDoorDef[];
+  eventDef?: MapEventDef;
 }
 
 export interface AABB {
@@ -584,6 +630,39 @@ export interface GameHUDState {
   calloutCaption?: CalloutCaption | null;
   tagsConfirmed?: number;
   tagsDenied?: number;
+  fireMode?: FireMode;
+  chamberRound?: boolean;
+  barrelGlow?: number; // 0..1 emissive orange heat glow
+  suppressionLevel?: number; // 0..1 incoming fire suppression
+  activeSquadOrder?: SquadOrderId | null;
+  radialOrderOpen?: boolean;
+  activeMapEvent?: {
+    id: MapEventId;
+    label: string;
+    phase: 'telegraph' | 'active';
+    timeRemainingSec: number;
+  } | null;
+  searchState?: {
+    round: number;
+    maxRounds: number;
+    phase: 'buy' | 'live' | 'planted' | 'round_end';
+    attackingFaction: FactionId;
+    bombPlantedSite: 'A' | 'B' | null;
+    bombTimerSec: number;
+    buyCredits: number;
+    defuseKitOwned: boolean;
+    roundsHelio: number;
+    roundsBrine: number;
+    plantProgress: number; // 0..1
+  } | null;
+  gunGameState?: {
+    tier: number;
+    maxTier: number;
+    leaderName: string;
+    leaderTier: number;
+    nextWeaponName: string;
+  } | null;
+  replayAvailable?: boolean;
   concussionAlpha: number;
   lightningFlash: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -686,9 +765,15 @@ export interface WeaponCareerStats {
   headshots: number;
 }
 
+export interface MapCareerStats {
+  matches: number;
+  wins: number;
+}
+
 export interface CareerStats {
   xp: number;
   rank: number;
+  prestige?: number;
   totalKills: number;
   totalDeaths: number;
   totalHeadshots: number;
@@ -698,9 +783,22 @@ export interface CareerStats {
   highestWave: number;
   weaponKills: Partial<Record<WeaponId, number>>;
   weaponStats?: Partial<Record<WeaponId, WeaponCareerStats>>;
+  mapStats?: Partial<Record<MapId, MapCareerStats>>;
+  medals?: string[];
   rangeBestScores?: RangeBestScore[];
   survivalHighScores: SurvivalHighScore[];
   challenges: ChallengeProgress[];
+}
+
+export interface ReplaySummaryMeta {
+  id: string;
+  mode: GameMode;
+  mapId: MapId | 'range';
+  dateIso: string;
+  durationSec: number;
+  playerKills: number;
+  playerDeaths: number;
+  victory: boolean;
 }
 
 export interface SavedProfile {
@@ -710,6 +808,7 @@ export interface SavedProfile {
   activeLoadoutIndex: number;
   career: CareerStats;
   settings: UserSettings;
+  savedReplays?: ReplaySummaryMeta[];
 }
 
 export interface MatchConfig {

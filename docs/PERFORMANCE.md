@@ -17,13 +17,13 @@ Use `GEO` and `TEX` counters across repeated match restarts and map switches to 
 
 ## Quality Tiers & Adaptive Governor
 
-| Tier | Pixel Ratio Cap | Shadows | Particle Pool |
-| --- | --- | --- | --- |
-| `low` | `1.0` | Disabled | `60` |
-| `balanced` | `1.5` | PCF Soft (GPU only) | `120` |
-| `ultra` | `2.0` | PCF Soft (GPU only) | `180` |
+| Tier | Pixel Ratio Cap | Shadows & HDR Post | Dynamic Lights | Particle Pool |
+| --- | --- | --- | --- | --- |
+| `low` | `1.0` | Disabled | `2` (SW) / `6` (GPU) | `60` |
+| `balanced` | `1.5` | PCF Soft + HDR Post (GPU only) | `2` (SW) / `6` (GPU) | `120` |
+| `ultra` | `2.0` | PCF Soft + HDR Post (GPU only) | `2` (SW) / `6` (GPU) | `180` |
 
-`QualityGovernor` dynamically monitors smoothed frame time and scales render resolution/effect density smoothly when FPS drops under load, with software WebGL detection automatically throttling non-essential dust particle updates.
+`QualityGovernor` dynamically monitors smoothed frame time and scales render resolution/effect density smoothly when FPS drops under load, with software WebGL detection automatically disabling HDR post-processing and throttling non-essential dust particle updates.
 
 ## Optimization Practices
 

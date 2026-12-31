@@ -18,10 +18,13 @@ import {
   CrosshairSettings,
   CrosshairStyle,
   LoadoutSlot,
+  MapCareerStats,
   MapId,
   MatchSummaryData,
   PerkId,
   RangeBestScore,
+  ReplaySummaryMeta,
+  ReticleShape,
   SavedProfile,
   SurvivalHighScore,
   TacticalId,
@@ -30,7 +33,7 @@ import {
   WeaponId,
 } from '../types';
 
-export const PROFILE_SCHEMA_VERSION = 4;
+export const PROFILE_SCHEMA_VERSION = 5;
 // Intentionally retains v1 storage key so existing browser saves migrate automatically without data loss.
 export const STORAGE_KEY = 'meridian_static_line_profile_v1';
 
@@ -49,6 +52,8 @@ const VALID_COLORBLIND = new Set<string>(['standard', 'deuteranopia', 'protanopi
 const VALID_CROSSHAIR_STYLES = new Set<string>(['classic', 'dot', 't_shape', 'dynamic']);
 const VALID_MAPS = new Set<string>(['drydock', 'relay', 'iron_crossing', 'breakwater']);
 const VALID_DRILLS = new Set<string>(['flick', 'tracking', 'recoil']);
+const VALID_RETICLES = new Set<string>(['dot', 'chevron', 'cross', 'circle_dot']);
+const VALID_MODES = new Set<string>(['TDM', 'DOM', 'HP', 'KC', 'SURVIVAL', 'SEARCH', 'GUNGAME', 'RANGE']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export const DEFAULT_CROSSHAIR: CrosshairSettings = {
@@ -118,6 +123,7 @@ export function createDefaultCareer() {
   return {
     xp: 0,
     rank: 1,
+    prestige: 0,
     totalKills: 0,
     totalDeaths: 0,
     totalHeadshots: 0,
@@ -127,6 +133,8 @@ export function createDefaultCareer() {
     highestWave: 0,
     weaponKills: {} as Partial<Record<WeaponId, number>>,
     weaponStats: {} as Partial<Record<WeaponId, WeaponCareerStats>>,
+    mapStats: {} as Partial<Record<MapId, MapCareerStats>>,
+    medals: [] as string[],
     rangeBestScores: [] as RangeBestScore[],
     survivalHighScores: [] as SurvivalHighScore[],
     challenges: createDefaultChallenges(),
@@ -203,6 +211,15 @@ function sanitizeLoadout(raw: unknown, fallbackIndex: 0 | 1 | 2): LoadoutSlot {
       typeof obj.tactical === 'string' && VALID_TACTICALS.has(obj.tactical)
         ? (obj.tactical as TacticalId)
         : fb.tactical,
+    weaponWear: clampNum(obj.weaponWear, 0, 1, 0),
+    reticleShape:
+      typeof obj.reticleShape === 'string' && VALID_RETICLES.has(obj.reticleShape)
+        ? (obj.reticleShape as ReticleShape)
+        : 'dot',
+    reticleColor:
+      typeof obj.reticleColor === 'string' && HEX_COLOR_RE.test(obj.reticleColor)
+        ? obj.reticleColor
+        : '#f59e0b',
   };
 }
 
@@ -328,8 +345,44 @@ function sanitizeWeaponStats(raw: unknown): Partial<Record<WeaponId, WeaponCaree
   return out;
 }
 
+function sanitizeMapStats(raw: unknown): Partial<Record<MapId, MapCareerStats>> {
+  const out: Partial<Record<MapId, MapCareerStats>> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!VALID_MAPS.has(k) || !v || typeof v !== 'object') continue;
+    const obj = v as Record<string, unknown>;
+    const matches = nonNegInt(obj.matches, 0);
+    const wins = Math.min(matches, nonNegInt(obj.wins, 0));
+    out[k as MapId] = { matches, wins };
+  }
+  return out;
+}
+
+function sanitizeSavedReplays(raw: unknown): ReplaySummaryMeta[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReplaySummaryMeta[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.id !== 'string' || !obj.id.trim()) continue;
+    if (typeof obj.mode !== 'string' || !VALID_MODES.has(obj.mode)) continue;
+    if (typeof obj.mapId !== 'string' || (!VALID_MAPS.has(obj.mapId) && obj.mapId !== 'range')) continue;
+    out.push({
+      id: obj.id.slice(0, 48),
+      mode: obj.mode as ReplaySummaryMeta['mode'],
+      mapId: obj.mapId as ReplaySummaryMeta['mapId'],
+      dateIso: typeof obj.dateIso === 'string' ? obj.dateIso.slice(0, 10) : '2026-01-01',
+      durationSec: clampNum(obj.durationSec, 0, 3600, 0),
+      playerKills: nonNegInt(obj.playerKills, 0),
+      playerDeaths: nonNegInt(obj.playerDeaths, 0),
+      victory: Boolean(obj.victory),
+    });
+  }
+  return out.slice(0, 12);
+}
+
 /**
- * Validates, clamps, and migrates any raw parsed JSON profile (v1/v2/v3 -> v4)
+ * Validates, clamps, and migrates any raw parsed JSON profile (v1/v2/v3/v4 -> v5)
  * into a safe SavedProfile. Pure function suitable for deterministic unit tests.
  */
 export function validateAndMigrateProfile(raw: unknown): SavedProfile {
@@ -469,6 +522,7 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
     career: {
       xp,
       rank: Math.max(1, computedRank),
+      prestige: nonNegInt(rawCareer.prestige, 0),
       totalKills,
       totalDeaths: nonNegInt(rawCareer.totalDeaths, 0),
       totalHeadshots,
@@ -478,11 +532,16 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
       highestWave,
       weaponKills,
       weaponStats: sanitizeWeaponStats(rawCareer.weaponStats),
+      mapStats: sanitizeMapStats(rawCareer.mapStats),
+      medals: Array.isArray(rawCareer.medals)
+        ? rawCareer.medals.filter((m): m is string => typeof m === 'string').slice(0, 24)
+        : [],
       rangeBestScores: sanitizeRangeBestScores(rawCareer.rangeBestScores),
       survivalHighScores: sanitizeSurvivalScores(rawCareer.survivalHighScores),
       challenges,
     },
     settings,
+    savedReplays: sanitizeSavedReplays(parsed.savedReplays),
   };
 }
 
@@ -615,12 +674,32 @@ export function applyMatchToProfile(
   const newXp = nonNegInt(profile.career.xp, 0) + safeXpEarned + challengeXpAwarded;
   const newRank = computeRankFromXp(newXp);
 
+  const updatedMapStats: Partial<Record<MapId, MapCareerStats>> = {
+    ...(profile.career.mapStats ?? {}),
+  };
+  if (VALID_MAPS.has(summary.mapId)) {
+    const prevM = updatedMapStats[summary.mapId] ?? { matches: 0, wins: 0 };
+    updatedMapStats[summary.mapId] = {
+      matches: prevM.matches + 1,
+      wins: prevM.wins + (summary.victory ? 1 : 0),
+    };
+  }
+
+  const medals = new Set<string>(profile.career.medals ?? []);
+  if (safeLongestStreak >= 5) medals.add('VANGUARD_5');
+  if (safeLongestStreak >= 10) medals.add('UNSTOPPABLE_10');
+  if (safeHeadshots >= 5) medals.add('DEADEYE');
+  if (safeDeaths === 0 && safeKills >= 5) medals.add('UNTOUCHED');
+  if (summary.mode === 'SEARCH' && summary.victory) medals.add('BREACH_ACE');
+  if (summary.mode === 'GUNGAME' && summary.victory) medals.add('ESCALATION_MASTER');
+
   const updated: SavedProfile = {
     ...profile,
     schemaVersion: PROFILE_SCHEMA_VERSION,
     career: {
       xp: newXp,
       rank: newRank,
+      prestige: nonNegInt(profile.career.prestige, 0),
       totalKills,
       totalDeaths: nonNegInt(profile.career.totalDeaths, 0) + safeDeaths,
       totalHeadshots,
@@ -630,6 +709,8 @@ export function applyMatchToProfile(
       highestWave,
       weaponKills: updatedWeaponKills,
       weaponStats: updatedWeaponStats,
+      mapStats: updatedMapStats,
+      medals: Array.from(medals).slice(0, 24),
       rangeBestScores: profile.career.rangeBestScores ?? [],
       survivalHighScores: survivalHighScores.slice(0, 5),
       challenges,
@@ -687,6 +768,26 @@ export function resetCareerProfile(existing?: SavedProfile): SavedProfile {
     ...current,
     schemaVersion: PROFILE_SCHEMA_VERSION,
     career: createDefaultCareer(),
+  };
+  saveProfile(updated);
+  return updated;
+}
+
+/**
+ * Increments Prestige tier, resets rank/XP to 1/0, and preserves medals,
+ * weapon mastery, loadouts, settings, and callsign.
+ */
+export function applyPrestigeReset(profile: SavedProfile): SavedProfile {
+  if (profile.career.rank < 10) return profile;
+  const updated: SavedProfile = {
+    ...profile,
+    schemaVersion: PROFILE_SCHEMA_VERSION,
+    career: {
+      ...profile.career,
+      prestige: nonNegInt(profile.career.prestige, 0) + 1,
+      xp: 0,
+      rank: 1,
+    },
   };
   saveProfile(updated);
   return updated;

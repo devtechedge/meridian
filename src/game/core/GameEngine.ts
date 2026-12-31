@@ -76,6 +76,7 @@ import {
   DamageIndicatorItem,
   EntityScoreEntry,
   FactionId,
+  FireMode,
   GameHUDState,
   HitZone,
   HitmarkerEvent,
@@ -96,6 +97,7 @@ import {
   RangeDrillId,
   ScorePopupItem,
   ScorestreakId,
+  SquadOrderId,
   Stance,
   UserSettings,
   Vec3,
@@ -123,6 +125,29 @@ import {
   resolvePlayerPhysics,
   sampleFloorHeight,
 } from './Physics';
+import { SquadDirector } from '../ai/SquadDirector';
+import { GunGameMode } from '../modes/GunGameMode';
+import {
+  SEARCH_WIN_ROUNDS,
+  SearchAndDestroyMode,
+  SearchShopItem,
+} from '../modes/SearchAndDestroyMode';
+import { DynamicLightPool } from '../rendering/DynamicLightPool';
+import { PostProcessor } from '../rendering/PostProcessor';
+import {
+  cycleFireMode,
+  stepBarrelGlow,
+} from '../sim/ActorStateMachine';
+import {
+  addNearMissSuppression,
+  getFireModeModifiers,
+  stepSuppression,
+} from '../sim/CombatResolver';
+import {
+  ActiveMapEventSnapshot,
+  MapEventDirector,
+} from '../world/MapEventDirector';
+import { FullMatchReplay, ReplayRecorder } from './ReplayTheater';
 
 interface CombatActor {
   id: string;
@@ -385,6 +410,20 @@ export class GameEngine {
   private virtualAds = false;
   private virtualSprint = false;
   private outageWave = false;
+  private postProcessor: PostProcessor | null = null;
+  private lightPool: DynamicLightPool;
+  private squadDirector = new SquadDirector();
+  private mapEventDirector = new MapEventDirector('drydock');
+  private activeMapEvent: ActiveMapEventSnapshot | null = null;
+  private activeEventHazardCollider: AABB | null = null;
+  private searchMode: SearchAndDestroyMode | null = null;
+  private gunGameMode: GunGameMode | null = null;
+  private replayRecorder = new ReplayRecorder(8);
+  private lastMatchReplay: FullMatchReplay | null = null;
+  private suppressionLevel = 0;
+  private barrelGlow = 0;
+  private chamberRound = true;
+  private fireMode: FireMode = 'auto';
 
   // State
   private appMode: 'menu' | 'match' = 'menu';
@@ -590,6 +629,11 @@ export class GameEngine {
 
     const maxP = settings.graphicsQuality === 'low' ? 60 : settings.graphicsQuality === 'ultra' ? 180 : 120;
     this.particles = new ParticlePool(this.scene, maxP, this.textures);
+    this.lightPool = new DynamicLightPool(this.scene, 6, this.isSoftwareGl);
+    if (!this.isSoftwareGl && settings.graphicsQuality !== 'low') {
+      this.postProcessor = new PostProcessor(width, height);
+      this.postProcessor.setMapGrade(initialConfig.mapId);
+    }
     this.atmosphereRenderer = new AtmosphereRenderer(this.scene);
     this.rangeDrillController = new RangeDrillController(this.scene);
 
@@ -688,6 +732,17 @@ export class GameEngine {
     const enableShadows = !this.isSoftwareGl && settings.graphicsQuality !== 'low';
     this.renderer.shadowMap.enabled = enableShadows;
     this.sunLight.castShadow = enableShadows;
+    if (!enableShadows) {
+      if (this.postProcessor) {
+        this.postProcessor.dispose();
+        this.postProcessor = null;
+      }
+    } else if (!this.postProcessor) {
+      const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+      const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+      this.postProcessor = new PostProcessor(w, h);
+      this.postProcessor.setMapGrade(this.currentMapDef.id);
+    }
   }
 
   public playUiCue(kind: 'hover' | 'confirm' | 'streak'): void {
@@ -751,6 +806,16 @@ export class GameEngine {
     this.appliedPixelRatioScale = 1.0;
     this.gamepadDecoder.reset();
     this.killcamDirector.clear();
+    this.squadDirector.reset();
+    this.replayRecorder.clear();
+    this.mapEventDirector.reset(mapDef.id, mapDef.eventDef);
+    this.activeMapEvent = null;
+    this.activeEventHazardCollider = null;
+    this.searchMode = null;
+    this.gunGameMode = null;
+    this.suppressionLevel = 0;
+    this.barrelGlow = 0;
+    this.chamberRound = true;
     this.modeController = null;
     if (config.mode === 'TDM') {
       this.modeController = new TdmMode(75, 480);
@@ -762,17 +827,23 @@ export class GameEngine {
       this.modeController = new KillConfirmedMode(65, 480);
     } else if (config.mode === 'SURVIVAL') {
       this.modeController = new SurvivalMode();
+    } else if (config.mode === 'SEARCH') {
+      this.searchMode = new SearchAndDestroyMode(
+        mapDef.bombSites?.map((s) => ({ id: s.id, x: s.x, y: s.y, z: s.z, radius: s.radius }))
+      );
+    } else if (config.mode === 'GUNGAME') {
+      this.gunGameMode = new GunGameMode();
     } else {
       this.modeController = new RangeMode();
     }
-    this.modeController.reset();
+    this.modeController?.reset();
     this.sound.startMapAmbient(mapDef.id);
     this.timeRemaining =
       config.mode === 'RANGE'
         ? 3600
-        : config.mode === 'TDM' || config.mode === 'KC'
+        : config.mode === 'TDM' || config.mode === 'KC' || config.mode === 'GUNGAME'
           ? 480
-          : config.mode === 'DOM'
+          : config.mode === 'DOM' || config.mode === 'SEARCH'
             ? 600
             : config.mode === 'HP'
               ? 300
@@ -788,7 +859,11 @@ export class GameEngine {
             ? 200
             : config.mode === 'HP'
               ? 250
-              : 9999;
+              : config.mode === 'SEARCH'
+                ? SEARCH_WIN_ROUNDS
+                : config.mode === 'GUNGAME'
+                  ? 9
+                  : 9999;
     this.domOwners = { A: 'neutral', B: 'neutral', C: 'neutral' };
     this.domProgress = { A: 0, B: 0, C: 0 };
     this.hpIndex = 0;
@@ -823,7 +898,12 @@ export class GameEngine {
     this.damageIndicators = [];
     this.cameraMode = this.settings.defaultCameraMode;
     this.activeSlot = 'primary';
-    this.primaryWeaponId = config.loadout.primaryWeapon;
+    this.primaryWeaponId =
+      config.mode === 'GUNGAME' && this.gunGameMode
+        ? this.gunGameMode.getWeaponForTier(0)
+        : config.loadout.primaryWeapon;
+    const initDef = WEAPONS[this.primaryWeaponId];
+    this.fireMode = initDef.baseStats.fireModes?.[0] ?? (initDef.isSemiAuto ? 'semi' : initDef.baseStats.burstCount > 1 ? 'burst' : 'auto');
 
     // Create player
     const pStats = this.getPlayerWeaponStats('primary');
@@ -944,7 +1024,11 @@ export class GameEngine {
             ? 'Kill Confirmed. Recover enemy tags.'
             : config.mode === 'DOM'
               ? 'Domination. Secure objectives.'
-              : 'Hardpoint active.'
+              : config.mode === 'SEARCH'
+                ? 'Search & Destroy. Buy phase active.'
+                : config.mode === 'GUNGAME'
+                  ? 'Escalation active. Eliminate to advance tier.'
+                  : 'Hardpoint active.'
       );
     }
 
@@ -1138,6 +1222,9 @@ export class GameEngine {
     this.inputBuffer.reset();
     this.helioBlackboard.clear();
     this.brineBlackboard.clear();
+    this.lightPool?.clear();
+    this.activeEventHazardCollider = null;
+    this.activeMapEvent = null;
     clearPathCache();
     this.lightningFlash = 0;
     this.concussionAlpha = 0;
@@ -1192,6 +1279,7 @@ export class GameEngine {
 
   private loadMapGeometry(mapDef: MapDefinition): void {
     this.currentMapDef = mapDef;
+    this.postProcessor?.setMapGrade(mapDef.id);
     this.particles.setFloorLookup((x, z, y) =>
       sampleFloorHeight(x, z, y, this.colliders, mapDef.hasWaterPit ? mapDef.waterPitBounds : undefined)
     );
@@ -1580,7 +1668,23 @@ export class GameEngine {
     const simElapsed = performance.now() - simStart;
     this.lastSimMs = this.lastSimMs * 0.8 + simElapsed * 0.2;
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.postProcessor && this.appMode === 'match') {
+      const p = this.player;
+      const spd = p ? Math.min(1, Math.hypot(p.vel.x, p.vel.z) / 8.5) : 0;
+      const adapt = this.lastIndoorState ? 1.12 : this.staticSurgeActive ? 1.06 : 1.0;
+      this.postProcessor.render(this.renderer, this.scene, this.camera, {
+        timeSec: this.matchElapsed,
+        speedRatio: spd,
+        adsProgress: this.adsProgress,
+        concussionAlpha: this.concussionAlpha,
+        rainAmount: this.activeRainDensity,
+        isBodycam: this.cameraMode === 'BODYCAM',
+        surgeAmount: this.activeStormBlend,
+        exposureAdapt: adapt,
+      });
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.lastDrawCalls = this.renderer.info.render.calls;
     this.lastTriangles = this.renderer.info.render.triangles;
     this.lastFrameMs = this.lastFrameMs * 0.85 + Math.min(100, rawDt * 1000) * 0.15;
@@ -1704,6 +1808,25 @@ export class GameEngine {
     }
     this.helioBlackboard.prune(this.matchElapsed);
     this.brineBlackboard.prune(this.matchElapsed);
+    this.lightPool.step(dt);
+    this.suppressionLevel = stepSuppression(this.suppressionLevel, dt);
+    this.squadDirector.decayHeatmap(dt);
+
+    // Mid-match signature map event progression
+    const evt = this.mapEventDirector.tick(dt);
+    this.activeMapEvent = evt;
+    if (evt?.empActive) {
+      this.minimapStaticNoise = Math.max(this.minimapStaticNoise, 0.72);
+    }
+    if (this.activeEventHazardCollider) {
+      const idx = this.colliders.indexOf(this.activeEventHazardCollider);
+      if (idx >= 0) this.colliders.splice(idx, 1);
+      this.activeEventHazardCollider = null;
+    }
+    if (evt?.hazardBox) {
+      this.activeEventHazardCollider = evt.hazardBox;
+      this.colliders.push(evt.hazardBox);
+    }
 
     // Scorestreaks ticking
     if (this.reconDroneSec > 0) {
@@ -1770,6 +1893,30 @@ export class GameEngine {
     else if (this.matchConfig.mode === 'KC') this.stepKillConfirmed(dt);
     else if (this.matchConfig.mode === 'SURVIVAL') this.stepSurvival(dt);
     else if (this.matchConfig.mode === 'RANGE') this.stepRangeTargets(dt);
+    else if (this.matchConfig.mode === 'SEARCH' && this.searchMode) {
+      const sRes = this.searchMode.tick(
+        dt,
+        this.actors.map((a) => ({ id: a.id, faction: a.faction, alive: a.alive })),
+        this.isActionHeld('interact'),
+        this.player ? this.player.pos : null,
+        this.player ? this.player.faction : 'helio'
+      );
+      const sc = this.searchMode.getScores();
+      this.scoreHelio = sc.helio;
+      this.scoreBrine = sc.brine;
+      if (sRes.eventLabel) this.announce(sRes.eventLabel);
+      if (sRes.roundResetRequested) {
+        for (const a of this.actors) {
+          this.respawnActor(a);
+          if (a.isPlayer && this.searchMode.armorPurchased) {
+            a.armor = Math.min(100, a.armor + 50);
+          }
+        }
+      }
+      if (sRes.matchResult?.ended) {
+        this.beginFinalKillcam();
+      }
+    }
 
     // Update grenades, turrets, orbital rods
     this.stepGrenades(dt);
@@ -1809,6 +1956,11 @@ export class GameEngine {
         });
       }
       this.killcamBuffer.pushFrame(this.matchElapsed, snaps);
+      this.replayRecorder.maybeRecordFrame(1 / 30, {
+        t: this.matchElapsed,
+        entities: snaps,
+        shots: [],
+      });
     }
 
     // Prune aged popups / damage indicators
@@ -1817,9 +1969,14 @@ export class GameEngine {
     this.popups = this.popups.filter((p) => now - p.timestamp < 2400);
     this.killfeed = this.killfeed.filter((k) => now - k.timestamp < 6500);
 
-    // Check match end conditions via authoritative ModeController
+    // Check match end conditions via authoritative ModeController / GunGame / Search
     if (this.matchConfig.mode !== 'RANGE' && this.matchConfig.mode !== 'SURVIVAL') {
-      const victoryCheck = this.modeController?.checkVictory();
+      const victoryCheck =
+        this.matchConfig.mode === 'GUNGAME'
+          ? this.gunGameMode?.checkVictory()
+          : this.matchConfig.mode === 'SEARCH'
+            ? this.searchMode?.checkVictory()
+            : this.modeController?.checkVictory();
       if (
         victoryCheck?.ended ||
         this.scoreHelio >= this.targetScore ||
@@ -2078,12 +2235,12 @@ export class GameEngine {
       }
     } else if ((this.mouseDownLeft || wantsGpFire) && !p.reloading && this.viewmodelSwapTimer <= 0 && this.grenadeCookTimer < 0) {
       const def = WEAPONS[p.weaponId];
-      if (!def.isSemiAuto && p.fireCooldown <= 0) {
-        if (def.baseStats.burstCount > 1) {
+      if (!def.isSemiAuto && this.fireMode !== 'semi' && p.fireCooldown <= 0) {
+        if (this.fireMode === 'burst' || def.baseStats.burstCount > 1) {
           this.firePlayerWeapon();
-          p.burstQueue = def.baseStats.burstCount - 1;
+          p.burstQueue = Math.max(2, def.baseStats.burstCount) - 1;
           p.burstTimer = 60 / stats.fireRateRpm;
-          p.fireCooldown = def.baseStats.burstDelayMs / 1000;
+          p.fireCooldown = Math.max(0.18, def.baseStats.burstDelayMs / 1000);
         } else {
           this.firePlayerWeapon();
         }
@@ -2233,6 +2390,11 @@ export class GameEngine {
 
       this.vmBoltZ = THREE.MathUtils.damp(this.vmBoltZ, 0, 26, dt);
       this.barrelHeat = stepBarrelHeat(this.barrelHeat, dt);
+      this.barrelGlow = stepBarrelGlow(
+        this.barrelGlow,
+        Math.max(this.barrelHeat, this.rapidFireHeat / 3.5),
+        dt
+      );
       if (this.rapidFireHeat > 0) {
         this.rapidFireHeat = Math.max(0, this.rapidFireHeat - dt * 0.85);
         if ((this.rapidFireHeat > 1.35 || this.barrelHeat > 0.72) && this.viewmodel.weaponRig?.muzzlePoint && Math.random() < dt * 7) {
@@ -2393,7 +2555,8 @@ export class GameEngine {
     if (this.activeSlot === 'primary') this.primaryAmmo = p.ammo;
     else this.secondaryAmmo = p.ammo;
 
-    p.fireCooldown = 60 / stats.fireRateRpm;
+    const fmMods = getFireModeModifiers(this.fireMode);
+    p.fireCooldown = 60 / Math.max(40, stats.fireRateRpm * fmMods.rpmMult);
     p.lastFireTime = this.matchElapsed;
     p.lastShotPos = { ...p.pos };
     this.playerShotCounter++;
@@ -2419,7 +2582,7 @@ export class GameEngine {
       }
     }
 
-    const recoilMult = 1 - (stats.recoilControl - 50) * 0.008;
+    const recoilMult = (1 - (stats.recoilControl - 50) * 0.008) * fmMods.recoilMult;
     this.cameraRig.addRecoil(
       def.recoilPitch * recoilMult,
       (Math.random() - 0.35) * def.recoilYaw * recoilMult
@@ -2427,6 +2590,15 @@ export class GameEngine {
 
     const indoor = this.isPositionIndoor(p.pos);
     this.sound.playGunshot(def.weaponClass, stats.suppressed, indoor, 1.0);
+    if (!stats.suppressed) {
+      this.lightPool.spawnPulse(
+        { x: p.pos.x, y: p.pos.y + getEyeOffset(p.stance) - 0.1, z: p.pos.z },
+        0xffd28a,
+        2.8,
+        7.5,
+        0.06
+      );
+    }
     if (this.settings.gamepadEnabled !== false) {
       triggerGamepadRumble(def.weaponClass === 'SG' || def.weaponClass === 'SR' ? 90 : 48, 0.35, 0.15);
     }
@@ -2682,8 +2854,12 @@ export class GameEngine {
         const cy = origin.y + segY * t;
         const cz = origin.z + segZ * t;
         const passDist = Math.hypot(cx - this.camera.position.x, cy - this.camera.position.y, cz - this.camera.position.z);
+        if (passDist < 3.8 && passDist > 0.2) {
+          this.suppressionLevel = addNearMissSuppression(this.suppressionLevel, passDist, stats.damage);
+        }
         if (passDist < 2.4 && passDist > 0.25) {
           this.sound.playBulletWhiz(1 - passDist / 2.4, { x: cx, y: cy, z: cz });
+          this.sound.playSupersonicCrack(Math.max(-1, Math.min(1, (cx - this.camera.position.x) * 0.5)));
         }
       }
     }
@@ -2857,6 +3033,47 @@ export class GameEngine {
             this.pushPopup(`${SCORESTREAKS[sId].name} READY`, 0, 'cyan');
             this.announce(`${SCORESTREAKS[sId].name} ready.`);
           }
+        }
+      }
+
+      this.squadDirector.recordDeath(victim.faction, victim.pos);
+      this.replayRecorder.recordChapter({
+        t: this.matchElapsed,
+        killerName: attacker.name,
+        victimName: victim.name,
+        isHeadshot,
+      });
+
+      if (this.matchConfig.mode === 'SEARCH' && this.searchMode) {
+        this.searchMode.onKill({
+          killerFaction: attacker.faction,
+          victimFaction: victim.faction,
+          killerIsPlayer: attacker.isPlayer,
+          isHeadshot,
+          infectedType: victim.infectedType,
+        });
+      } else if (this.matchConfig.mode === 'GUNGAME' && this.gunGameMode) {
+        const res = this.gunGameMode.recordKill(attacker.id, victim.id, isMelee);
+        if (res.promoted && attacker.isPlayer) {
+          const nextW = this.gunGameMode.getWeaponForTier(this.gunGameMode.getTier(attacker.id));
+          this.primaryWeaponId = nextW;
+          attacker.weaponId = nextW;
+          const st = this.getPlayerWeaponStats('primary');
+          attacker.ammo = st.magSize;
+          attacker.reserveAmmo = st.magSize * 4;
+          this.primaryAmmo = attacker.ammo;
+          this.primaryReserve = attacker.reserveAmmo;
+          this.rebuildViewmodel();
+          this.pushPopup(
+            this.gunGameMode.isMeleeFinisher(attacker.id) ? 'FINAL TIER: MELEE!' : `TIER UP: ${WEAPONS[nextW].code}`,
+            150,
+            'cyan'
+          );
+        } else if (res.promoted && !attacker.isPlayer) {
+          attacker.weaponId = this.gunGameMode.getWeaponForTier(this.gunGameMode.getTier(attacker.id));
+        }
+        if (res.won) {
+          this.beginFinalKillcam();
         }
       }
 
@@ -3128,6 +3345,14 @@ export class GameEngine {
       newCamosUnlocked,
       scoreboard,
     };
+    this.lastMatchReplay = this.replayRecorder.buildReplay({
+      mode: this.matchConfig.mode,
+      mapId: this.matchConfig.mapId,
+      durationSec: this.matchElapsed,
+      playerKills: p.kills,
+      playerDeaths: p.deaths,
+      victory,
+    });
     this.callbacks.onMatchEnd(summary, this.matchWeaponKillsDelta, this.matchWeaponStatsDelta);
   }
 
@@ -3381,14 +3606,31 @@ export class GameEngine {
     const start = findNearestNode(nodes, bot.pos);
     if (!start) return;
 
-    let goalPos: Vec3 | null = null;
-    if (this.matchConfig.mode === 'DOM') {
+    const dirOverride = this.squadDirector.evaluateDirective(
+      {
+        id: bot.id,
+        faction: bot.faction,
+        alive: bot.alive,
+        pos: bot.pos,
+        suppression: 0,
+        flashedSec: bot.flashedTimer,
+        inSmoke: this.isSmokeOccluded(bot.pos, { x: bot.pos.x, y: bot.pos.y + 0.5, z: bot.pos.z }),
+        hpRatio: bot.hp / Math.max(1, bot.maxHp),
+      },
+      nodes,
+      this.matchElapsed
+    );
+    let goalPos: Vec3 | null = dirOverride.goalPos;
+    if (!goalPos && this.matchConfig.mode === 'DOM') {
       const f = this.currentMapDef.domFlags[Math.floor(Math.random() * this.currentMapDef.domFlags.length)];
       goalPos = { x: f.x, y: f.y, z: f.z };
-    } else if (this.matchConfig.mode === 'HP' && this.currentMapDef.hardpoints.length > 0) {
+    } else if (!goalPos && this.matchConfig.mode === 'HP' && this.currentMapDef.hardpoints.length > 0) {
       const hp = this.currentMapDef.hardpoints[this.hpIndex % this.currentMapDef.hardpoints.length];
       goalPos = { x: hp.x, y: hp.y, z: hp.z };
-    } else if (this.matchConfig.mode === 'SURVIVAL' && this.player) {
+    } else if (!goalPos && this.matchConfig.mode === 'SEARCH' && this.searchMode) {
+      const site = this.searchMode.sites[Math.floor(Math.random() * this.searchMode.sites.length)];
+      goalPos = { x: site.x, y: site.y, z: site.z };
+    } else if (!goalPos && this.matchConfig.mode === 'SURVIVAL' && this.player) {
       goalPos = { x: this.player.pos.x + (Math.random() - 0.5) * 6, y: 0, z: this.player.pos.z + (Math.random() - 0.5) * 6 };
     }
 
@@ -3752,11 +3994,13 @@ export class GameEngine {
     const distP = this.player ? Math.hypot(this.player.pos.x - g.pos.x, this.player.pos.z - g.pos.z) : 10;
     this.sound.playExplosion(Math.max(0.25, 1 - distP / 45), g.pos, occlusion);
     this.particles.spawnExplosion(g.pos, 6);
+    this.lightPool.spawnPulse(g.pos, 0xff9f43, 6.5, 18, 0.36);
     if (this.player && distP < 18) {
       this.cameraRig.addShake(Math.max(0.15, (1 - distP / 18) * 0.7));
       if (distP < 12) {
         const conc = (1 - distP / 12) * 0.85;
         this.sound.triggerConcussion(conc);
+        this.sound.playBlastTinnitus(conc * 0.85);
         this.concussionAlpha = Math.max(this.concussionAlpha, conc);
       }
     }
@@ -4431,6 +4675,8 @@ export class GameEngine {
         this.triggerScorestreak('orbital_strike');
       } else if (this.matchesAction('interact', e.code)) {
         this.tryInteractSurvival();
+      } else if (e.code === 'KeyN') {
+        this.toggleFireMode();
       } else if (e.code === 'KeyM') {
         const nextVol = this.settings.masterVolume > 0.05 ? 0 : 0.72;
         this.updateSettings({ ...this.settings, masterVolume: nextVol });
@@ -4460,7 +4706,7 @@ export class GameEngine {
       this.lastDragPos = { x: e.clientX, y: e.clientY };
       if (this.player?.alive && this.phase === 'live') {
         const def = WEAPONS[this.player.weaponId];
-        if (def.isSemiAuto && this.player.fireCooldown <= 0 && !this.player.reloading) {
+        if ((def.isSemiAuto || this.fireMode === 'semi') && this.player.fireCooldown <= 0 && !this.player.reloading) {
           this.firePlayerWeapon();
         }
       }
@@ -4555,6 +4801,66 @@ export class GameEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.postProcessor?.setSize(w, h);
+  }
+
+  public toggleFireMode(): void {
+    const p = this.player;
+    if (!p || !p.alive) return;
+    const def = WEAPONS[p.weaponId];
+    const allowed: FireMode[] =
+      def.baseStats.fireModes && def.baseStats.fireModes.length > 0
+        ? def.baseStats.fireModes
+        : def.isSemiAuto
+          ? ['semi']
+          : def.baseStats.burstCount > 1
+            ? ['burst', 'semi']
+            : ['auto', 'semi'];
+    const next = cycleFireMode(this.fireMode, allowed);
+    if (next !== this.fireMode) {
+      this.fireMode = next;
+      this.sound.playReloadClick('bolt');
+      this.pushPopup(`FIRE MODE: ${next.toUpperCase()}`, 0, 'cyan');
+      this.emitHudSnapshot();
+    }
+  }
+
+  public purchaseSearchItem(itemId: SearchShopItem['id']): boolean {
+    if (!this.searchMode || !this.player) return false;
+    const ok = this.searchMode.purchaseItem(itemId);
+    if (!ok) return false;
+    if (itemId === 'armor_plate') this.player.armor = Math.min(100, this.player.armor + 50);
+    if (itemId === 'frag_pack') this.grenadesLeft += 1;
+    if (itemId === 'tactical_pack') this.tacticalLeft += 1;
+    this.sound.playUiCue('confirm');
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public issueSquadOrder(order: SquadOrderId): void {
+    if (!this.player) return;
+    const fwdX = -Math.sin(this.player.yaw);
+    const fwdZ = -Math.cos(this.player.yaw);
+    const targetPos =
+      order === 'regroup'
+        ? { ...this.player.pos }
+        : {
+            x: this.player.pos.x + fwdX * 14,
+            y: this.player.pos.y,
+            z: this.player.pos.z + fwdZ * 14,
+          };
+    this.squadDirector.issueOrder(this.player.faction, order, targetPos, this.matchElapsed);
+    this.sound.playRadioChatter(this.matchElapsed + 1);
+    for (const a of this.actors) {
+      if (!a.isPlayer && a.alive && a.faction === this.player.faction) {
+        this.assignBotGoal(a);
+      }
+    }
+    this.emitHudSnapshot();
+  }
+
+  public getLastMatchReplay(): FullMatchReplay | null {
+    return this.lastMatchReplay;
   }
 
   private buildScoreboard(): EntityScoreEntry[] {
@@ -4779,6 +5085,56 @@ export class GameEngine {
       textures: this.renderer.info.memory.textures,
       activeActors: this.actors.length,
       activeParticles: this.particles.getActiveParticleCount(),
+      fireMode: this.fireMode,
+      chamberRound: this.chamberRound,
+      barrelGlow: this.barrelGlow,
+      suppressionLevel: this.suppressionLevel,
+      activeSquadOrder: this.squadDirector.getActiveOrder('helio', this.matchElapsed)?.order ?? null,
+      activeMapEvent:
+        this.activeMapEvent && (this.activeMapEvent.phase === 'telegraph' || this.activeMapEvent.phase === 'active')
+          ? {
+              id: this.activeMapEvent.id,
+              label: this.activeMapEvent.label,
+              phase: this.activeMapEvent.phase,
+              timeRemainingSec: this.activeMapEvent.timeRemainingSec,
+            }
+          : null,
+      searchState:
+        this.matchConfig.mode === 'SEARCH' && this.searchMode
+          ? {
+              round: this.searchMode.round,
+              maxRounds: SEARCH_WIN_ROUNDS * 2 - 1,
+              phase: this.searchMode.phase,
+              roundsHelio: this.searchMode.roundsHelio,
+              roundsBrine: this.searchMode.roundsBrine,
+              attackingFaction: this.searchMode.attackingFaction,
+              bombPlantedSite: this.searchMode.bombPlantedSite,
+              bombTimerSec: this.searchMode.bombTimerSec,
+              buyCredits: this.searchMode.buyCredits,
+              defuseKitOwned: this.searchMode.defuseKitOwned,
+              plantProgress: this.searchMode.plantProgress,
+            }
+          : null,
+      gunGameState:
+        this.matchConfig.mode === 'GUNGAME' && this.gunGameMode
+          ? (() => {
+              const leader = this.gunGameMode.getLeader();
+              const leaderActor = this.actors.find((a) => a.id === leader.id);
+              const myTier = this.gunGameMode.getTier('player');
+              const nextWeaponName =
+                myTier + 1 >= this.gunGameMode.maxTier
+                  ? 'TACTICAL BLADE'
+                  : WEAPONS[this.gunGameMode.getWeaponForTier(myTier + 1)].name;
+              return {
+                tier: myTier,
+                maxTier: this.gunGameMode.maxTier,
+                leaderName: leaderActor?.name ?? '—',
+                leaderTier: leader.tier,
+                nextWeaponName,
+              };
+            })()
+          : null,
+      replayAvailable: this.lastMatchReplay !== null,
       snapshotTime: performance.now(),
     });
   }
@@ -4808,6 +5164,11 @@ export class GameEngine {
       this.envRT = null;
     }
     this.particles.dispose();
+    this.lightPool.dispose(this.scene);
+    if (this.postProcessor) {
+      this.postProcessor.dispose();
+      this.postProcessor = null;
+    }
     this.atmosphereRenderer.dispose(this.scene);
     this.rangeDrillController.dispose();
     this.textures.dispose();

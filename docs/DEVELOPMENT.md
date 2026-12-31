@@ -12,7 +12,7 @@ bun install --frozen-lockfile
 bun run dev          # Development server at http://localhost:3000
 bun run typecheck    # Strict TypeScript check (`tsc --noEmit`)
 bun run lint         # ESLint flat-config check
-bun run test         # Run Node test suite via tsx (25 test files, 120+ tests)
+bun run test         # Run Node test suite via tsx (151 tests passing)
 bun run build        # Production build (standalone output)
 bun run check:chunks # Verify three.js stays out of `.next/server/**/*.js`
 ```
@@ -32,12 +32,12 @@ http://localhost:3000/?autostart=1
 ## Adding or Modifying Tests
 
 Unit, integration, and headless soak tests sit next to their pure modules (`*.test.ts`) and run automatically with Node's built-in `node:test` runner via `scripts/run-tests.mjs` (`tsx --test`). Covered domains include:
-- Core physics, 300-tick multi-map soak, killcam buffer, input manager, gamepad decoding, HUD projection, particle pooling
-- Weapons, Gunsmith stats, ballistics/scorestreak runtime, weapon rig choreography & barrel heat
-- Bot pathfinding, squad tactics, danger evasion, grenade throws
-- Modes: `TDM`, `DOM`, `HP`, `KC`, `SURVIVAL`, `RANGE` drills
-- Persistence (`schemaVersion: 4` migration, clamping, `weaponStats`, `rangeBestScores`, accessibility)
-- Audio occlusion, atmosphere simulation & renderer helpers, disposal, mesh builders, `QualityGovernor`
+- Core physics, 300-tick multi-map soak, 1,800-tick seeded `SimulationKernel` determinism, killcam & replay theater, blueprint share codes
+- Ballistics (drop/drag/wind/penetration/ricochet), destruction runtime (barrels/chains/EMP/doors/glass), combat resolver, actor state machine (`+1` chamber, fire modes, barrel glow, ergonomics)
+- Bot pathfinding, `SquadDirector` roles/heatmap/orders, tactics, danger evasion, grenade throws
+- Modes: `TDM`, `DOM`, `HP`, `KC`, `SURVIVAL`, `SEARCH`, `GUNGAME`, `RANGE` drills
+- Persistence (`schemaVersion: 5` migration, clamping, `weaponStats`, `rangeBestScores`, `mapStats`, `medals`, `prestige`, `savedReplays`)
+- Audio occlusion, atmosphere simulation & renderer helpers, `ProceduralIK`, disposal, mesh builders, `QualityGovernor`
 
 ## Deployment (Vercel)
 
