@@ -2,7 +2,7 @@
 
 ## Developer Diagnostics Overlay
 
-Enable **Settings → Telemetry** to display live runtime metrics at the bottom center of the HUD:
+Enable **Settings → Display → Developer Diagnostics Overlay** to display live runtime metrics at the bottom center of the HUD:
 
 - `FPS` — Smoothed frames per second (20-sample moving window).
 - `ms` — Smoothed frame interval duration.
@@ -15,7 +15,7 @@ Enable **Settings → Telemetry** to display live runtime metrics at the bottom 
 
 Use `GEO` and `TEX` counters across repeated match restarts and map switches to verify that `disposeObjectTree` prevents unbounded GPU memory growth.
 
-## Quality Tiers
+## Quality Tiers & Adaptive Governor
 
 | Tier | Pixel Ratio Cap | Shadows | Particle Pool |
 | --- | --- | --- | --- |
@@ -23,9 +23,12 @@ Use `GEO` and `TEX` counters across repeated match restarts and map switches to 
 | `balanced` | `1.5` | PCF Soft (GPU only) | `120` |
 | `ultra` | `2.0` | PCF Soft (GPU only) | `180` |
 
+`QualityGovernor` dynamically monitors smoothed frame time and scales render resolution/effect density smoothly when FPS drops under load, with software WebGL detection automatically throttling non-essential dust particle updates.
+
 ## Optimization Practices
 
 - **Instanced Clutter:** Wheel stops, rubble chips, and conduit boxes render via `THREE.InstancedMesh` to keep draw calls low.
-- **Material Caching:** `TextureFactory` caches shared PBR materials and textures across props and actors.
+- **Material Caching & Color Reuse:** `TextureFactory` caches shared PBR materials and textures; `GameEngine` reuses scene background `THREE.Color` instances across map loads.
+- **Pooled FX & Lightning:** `ParticlePool` recycles particles/smoke/tracers/decals, and `AtmosphereRenderer` pools a single `LineSegments` buffer for branching 3D lightning bolts.
 - **Zero-Allocation Hot Paths:** Reusable module-scope math vectors/raycasters avoid per-frame garbage collection churn.
-- **Object Pooling:** `ParticlePool` pre-allocates and recycles impact particles, smoke plumes, tracers, and decals.
+- **Server Chunk Isolation:** `scripts/check-server-chunks.mjs` guarantees `three.js` is excluded from server RSC bundles.

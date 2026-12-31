@@ -23,9 +23,15 @@ if (files.length === 0) {
   process.exit(1);
 }
 
+const prevOpts = process.env.NODE_OPTIONS ?? '';
+const nodeOptions = prevOpts.includes('THREE_CJS_DEPRECATED')
+  ? prevOpts
+  : `${prevOpts} --disable-warning=THREE_CJS_DEPRECATED`.trim();
+
 const res = spawnSync('npx', ['tsx', '--test', ...files], {
   stdio: 'inherit',
   shell: process.platform === 'win32',
+  env: { ...process.env, NODE_OPTIONS: nodeOptions },
 });
 
 process.exit(res.status ?? 1);

@@ -64,6 +64,13 @@ export function computeWaveSpawnQuota(wave: number): number {
   return Math.min(36, 5 + wave * 3);
 }
 
+export function isOutageWave(wave: number): boolean {
+  return wave >= 3 && wave % 3 === 0;
+}
+
+export const TURRET_REPAIR_COST = 150;
+export const HIT_CREDIT_REWARD = 15;
+
 export class SurvivalMode implements ModeController {
   public readonly mode = 'SURVIVAL' as const;
   public readonly targetScore = 0;
@@ -96,6 +103,21 @@ export class SurvivalMode implements ModeController {
     if (this.credits < cost) return false;
     this.credits -= cost;
     return true;
+  }
+
+  public awardHitCredits(amount = HIT_CREDIT_REWARD): number {
+    if (Number.isFinite(amount) && amount > 0) {
+      this.credits += Math.round(amount);
+    }
+    return this.credits;
+  }
+
+  public getCredits(): number {
+    return this.credits;
+  }
+
+  public getWave(): number {
+    return this.wave;
   }
 
   public step(_dt = 0, actors: readonly ModeTickActor[] = []): ModeScoreSnapshot {

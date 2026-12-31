@@ -2,7 +2,7 @@ import type { KeybindMap } from './core/InputManager';
 
 export type FactionId = 'helio' | 'brine';
 
-export type GameMode = 'TDM' | 'DOM' | 'HP' | 'SURVIVAL' | 'RANGE';
+export type GameMode = 'TDM' | 'DOM' | 'HP' | 'KC' | 'SURVIVAL' | 'RANGE';
 
 export type MapId = 'drydock' | 'relay' | 'iron_crossing' | 'breakwater';
 
@@ -384,7 +384,7 @@ export interface MinimapBlip {
   x: number;
   z: number;
   yaw: number;
-  kind: 'ally' | 'enemy' | 'flag' | 'hardpoint' | 'turret' | 'crate' | 'infected' | 'ping';
+  kind: 'ally' | 'enemy' | 'flag' | 'hardpoint' | 'turret' | 'crate' | 'infected' | 'ping' | 'dogtag_ally' | 'dogtag_enemy';
   label?: string;
   owner?: FactionId | 'neutral' | 'contested';
 }
@@ -474,6 +474,11 @@ export interface RangeBestScore {
   dateIso: string;
 }
 
+export interface RangeRecoilSample {
+  dx: number;
+  dy: number;
+}
+
 export interface RangeStatsHUD {
   lastDamage: number;
   lastZone: HitZone | null;
@@ -485,6 +490,19 @@ export interface RangeStatsHUD {
   drillTimeRemainingSec?: number;
   drillScore?: number;
   drillAccuracyPct?: number;
+  drillCombo?: number;
+  drillShots?: number;
+  drillTargetsHit?: number;
+  drillFinished?: boolean;
+  drillBestScore?: number;
+  drillIsNewBest?: boolean;
+  recoilPlot?: RangeRecoilSample[];
+}
+
+export interface CalloutCaption {
+  text: string;
+  faction: FactionId;
+  timestamp: number;
 }
 
 export interface GameHUDState {
@@ -562,6 +580,10 @@ export interface GameHUDState {
   barrelObstructed: { sx: number; sy: number } | null;
   barrelHeat?: number; // 0..1 sustained fire heat
   laserActive?: boolean;
+  outageWave?: boolean;
+  calloutCaption?: CalloutCaption | null;
+  tagsConfirmed?: number;
+  tagsDenied?: number;
   concussionAlpha: number;
   lightningFlash: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -653,6 +675,9 @@ export interface UserSettings {
   keybinds: KeybindMap;
   gamepadEnabled?: boolean;
   gamepadSensitivity?: number; // 0.3..3.0
+  captionsEnabled?: boolean;
+  highContrastOutlines?: boolean;
+  reducedMotion?: boolean;
 }
 
 export interface WeaponCareerStats {

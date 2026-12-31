@@ -559,6 +559,50 @@ export function SettingsModal({
                 </div>
               </div>
 
+              <div className="border-t border-white/10 pt-4 flex flex-col gap-2.5">
+                <span className="text-xs font-mono-num text-cyan-300 uppercase tracking-widest">
+                  Accessibility
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(settings.captionsEnabled)}
+                    onClick={() => set('captionsEnabled', !settings.captionsEnabled)}
+                    className={`py-2 px-2.5 text-[11px] font-mono-num border cursor-pointer ${
+                      settings.captionsEnabled
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                        : 'bg-slate-900 border-white/10 text-slate-400'
+                    }`}
+                  >
+                    Callout Captions: {settings.captionsEnabled ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(settings.highContrastOutlines)}
+                    onClick={() => set('highContrastOutlines', !settings.highContrastOutlines)}
+                    className={`py-2 px-2.5 text-[11px] font-mono-num border cursor-pointer ${
+                      settings.highContrastOutlines
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        : 'bg-slate-900 border-white/10 text-slate-400'
+                    }`}
+                  >
+                    High-Contrast: {settings.highContrastOutlines ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(settings.reducedMotion)}
+                    onClick={() => set('reducedMotion', !settings.reducedMotion)}
+                    className={`py-2 px-2.5 text-[11px] font-mono-num border cursor-pointer ${
+                      settings.reducedMotion
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        : 'bg-slate-900 border-white/10 text-slate-400'
+                    }`}
+                  >
+                    Reduced Motion: {settings.reducedMotion ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={() => set('showTelemetry', !settings.showTelemetry)}

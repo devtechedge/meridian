@@ -81,6 +81,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
   keybinds: { ...DEFAULT_KEYBINDS },
   gamepadEnabled: true,
   gamepadSensitivity: 1.0,
+  captionsEnabled: false,
+  highContrastOutlines: false,
+  reducedMotion: false,
 };
 
 export function createDefaultChallenges(): ChallengeProgress[] {
@@ -444,6 +447,18 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
       3.0,
       DEFAULT_SETTINGS.gamepadSensitivity ?? 1.0
     ),
+    captionsEnabled:
+      typeof rawSettings.captionsEnabled === 'boolean'
+        ? rawSettings.captionsEnabled
+        : DEFAULT_SETTINGS.captionsEnabled,
+    highContrastOutlines:
+      typeof rawSettings.highContrastOutlines === 'boolean'
+        ? rawSettings.highContrastOutlines
+        : DEFAULT_SETTINGS.highContrastOutlines,
+    reducedMotion:
+      typeof rawSettings.reducedMotion === 'boolean'
+        ? rawSettings.reducedMotion
+        : DEFAULT_SETTINGS.reducedMotion,
   };
 
   return {
@@ -516,7 +531,8 @@ export function applyMatchToProfile(
     MatchSummaryData,
     'victory' | 'mode' | 'mapId' | 'playerKills' | 'playerDeaths' | 'playerHeadshots' | 'playerLongestStreak' | 'waveReached' | 'xpEarned'
   >,
-  weaponKillsDelta: Partial<Record<string, number>>
+  weaponKillsDelta: Partial<Record<string, number>>,
+  weaponStatsDelta?: Partial<Record<WeaponId, WeaponCareerStats>>
 ): ApplyMatchResult {
   const safeKills = nonNegInt(summary.playerKills, 0);
   const safeDeaths = nonNegInt(summary.playerDeaths, 0);
@@ -530,6 +546,25 @@ export function applyMatchToProfile(
     if (!VALID_WEAPON_IDS.has(k)) continue;
     const id = k as WeaponId;
     updatedWeaponKills[id] = nonNegInt(updatedWeaponKills[id], 0) + nonNegInt(v, 0);
+  }
+
+  const updatedWeaponStats: Partial<Record<WeaponId, WeaponCareerStats>> = {
+    ...(profile.career.weaponStats ?? {}),
+  };
+  if (weaponStatsDelta) {
+    for (const [k, delta] of Object.entries(weaponStatsDelta)) {
+      if (!VALID_WEAPON_IDS.has(k) || !delta) continue;
+      const id = k as WeaponId;
+      const prev = updatedWeaponStats[id] ?? { shots: 0, hits: 0, headshots: 0 };
+      const dShots = nonNegInt(delta.shots, 0);
+      const dHits = Math.min(dShots, nonNegInt(delta.hits, 0));
+      const dHeadshots = Math.min(dHits, nonNegInt(delta.headshots, 0));
+      updatedWeaponStats[id] = {
+        shots: nonNegInt(prev.shots, 0) + dShots,
+        hits: nonNegInt(prev.hits, 0) + dHits,
+        headshots: nonNegInt(prev.headshots, 0) + dHeadshots,
+      };
+    }
   }
 
   const totalKills = nonNegInt(profile.career.totalKills, 0) + safeKills;
@@ -594,7 +629,7 @@ export function applyMatchToProfile(
       longestKillstreak: Math.max(nonNegInt(profile.career.longestKillstreak, 0), safeLongestStreak),
       highestWave,
       weaponKills: updatedWeaponKills,
-      weaponStats: profile.career.weaponStats ?? {},
+      weaponStats: updatedWeaponStats,
       rangeBestScores: profile.career.rangeBestScores ?? [],
       survivalHighScores: survivalHighScores.slice(0, 5),
       challenges,

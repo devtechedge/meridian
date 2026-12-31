@@ -25,8 +25,9 @@ interface MainMenuProps {
 
 const MODES: Array<{ id: GameMode; label: string; desc: string }> = [
   { id: 'TDM', label: 'TDM', desc: '6v6 to 75 eliminations' },
-  { id: 'DOM', label: 'Domination', desc: 'Capture A, B, C beacons' },
+  { id: 'DOM', label: 'Dom.', desc: 'Capture A, B, C beacons' },
   { id: 'HP', label: 'Hardpoint', desc: 'Rotating 45s zone' },
+  { id: 'KC', label: 'Kill Conf.', desc: 'Confirm enemy dog tags' },
   { id: 'SURVIVAL', label: 'Fracture', desc: 'Wave survival & economy' },
 ];
 
@@ -79,14 +80,14 @@ export function MainMenu({
       />
 
       {/* Top Navigation Bar */}
-      <header className="relative z-10 flex items-center justify-between gap-4 px-7 py-5 pointer-events-auto">
-        <div className="font-display text-2xl font-bold tracking-[0.14em] text-white uppercase whitespace-nowrap shrink-0">
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 sm:px-7 py-3.5 sm:py-5 pointer-events-auto">
+        <div className="font-display text-xl sm:text-2xl font-bold tracking-[0.14em] text-white uppercase whitespace-nowrap shrink-0">
           Meridian
         </div>
 
         <nav
           aria-label="Primary navigation"
-          className="flex items-center gap-6 text-sm font-display font-bold tracking-[0.12em] uppercase overflow-x-auto no-scrollbar"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:gap-6 text-xs sm:text-sm font-display font-bold tracking-[0.1em] sm:tracking-[0.12em] uppercase"
         >
           <span className="text-amber-400 border-b-2 border-amber-400 pb-1 whitespace-nowrap shrink-0">
             Lobby
@@ -137,7 +138,7 @@ export function MainMenu({
       </header>
 
       {/* Main Content: Left-anchored Title Lockup + Lobby Panel */}
-      <div className="relative z-10 px-7 pb-4 flex flex-col gap-5 max-w-[520px] pointer-events-auto">
+      <div className="relative z-10 px-4 sm:px-7 pb-4 flex flex-col gap-4 sm:gap-5 max-w-[520px] pointer-events-auto">
         <div>
           <svg
             viewBox="0 0 380 86"
@@ -211,7 +212,7 @@ export function MainMenu({
                 {currentMode.desc}
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
               {MODES.map((m) => (
                 <button
                   key={m.id}
@@ -219,7 +220,7 @@ export function MainMenu({
                   aria-pressed={selectedMode === m.id}
                   onMouseEnter={onHoverCue}
                   onClick={() => onSelectMode(m.id)}
-                  className={`py-2 px-2 text-xs font-display font-bold tracking-wider uppercase border cursor-pointer transition-colors ${
+                  className={`py-2 px-1.5 text-[11px] font-display font-bold tracking-wide uppercase border cursor-pointer transition-colors whitespace-nowrap ${
                     selectedMode === m.id
                       ? 'bg-amber-500/22 border-amber-400 text-amber-300'
                       : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
@@ -278,7 +279,7 @@ export function MainMenu({
       </div>
 
       {/* Normal-flow bottom keybind strip so it never overlaps the lobby panel */}
-      <footer className="relative z-10 px-7 pb-4 pt-1 flex justify-end pointer-events-none">
+      <footer className="relative z-10 hidden sm:flex px-7 pb-4 pt-1 justify-end pointer-events-none">
         <div className="text-[11px] font-mono-num text-slate-300/90 tracking-wide bg-[#090C11]/72 px-3 py-1 border border-white/10 max-w-full overflow-x-auto whitespace-nowrap">
           {kb('moveForward')}{kb('moveLeft')}{kb('moveBackward')}{kb('moveRight')} Move · LMB Fire · RMB ADS · {kb('toggleCamera')} FPP/TPP · {kb('toggleBodycam')} Bodycam · {kb('leanLeft')}/{kb('leanRight')} Lean · {kb('crouch')} Slide · Esc Pause
         </div>

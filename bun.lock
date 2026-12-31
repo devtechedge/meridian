@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "ai-studio-applet",
+      "name": "meridian-static-line",
       "dependencies": {
         "clsx": "^2.1.1",
         "lucide-react": "^0.553.0",

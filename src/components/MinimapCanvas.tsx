@@ -234,6 +234,18 @@ function MinimapCanvasImpl({
         ctx.beginPath();
         ctx.arc(px, py, 5, 0, Math.PI * 2);
         ctx.stroke();
+      } else if (b.kind === 'dogtag_ally' || b.kind === 'dogtag_enemy') {
+        ctx.fillStyle = b.kind === 'dogtag_ally' ? '#22d3ee' : '#ef4444';
+        ctx.strokeStyle = '#090c11';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(px, py - 3.6);
+        ctx.lineTo(px + 3.6, py);
+        ctx.lineTo(px, py + 3.6);
+        ctx.lineTo(px - 3.6, py);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
       }
     }
 

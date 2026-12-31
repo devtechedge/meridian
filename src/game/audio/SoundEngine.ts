@@ -32,6 +32,11 @@ export class SoundEngine {
   private stormNode: AudioBufferSourceNode | null = null;
   private stormGain: GainNode | null = null;
   private stormStopTimer: ReturnType<typeof setTimeout> | null = null;
+  private mapAmbientNode: AudioBufferSourceNode | null = null;
+  private mapAmbientFilter: BiquadFilterNode | null = null;
+  private mapAmbientGain: GainNode | null = null;
+  private mapAmbientLfo: OscillatorNode | null = null;
+  private mapAmbientLfoGain: GainNode | null = null;
   private reverbInitTimers: Array<ReturnType<typeof setTimeout>> = [];
   private tinnitusOsc: OscillatorNode | null = null;
   private tinnitusGain: GainNode | null = null;
@@ -213,11 +218,19 @@ export class SoundEngine {
     };
   }
 
-  public playThunder(intensity = 0.8): void {
+  public playThunder(intensity = 0.8, pan = 0): void {
     if (!this.ctx || !this.ambientGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
     if (this.ambientVolume <= 0.01) return;
     const now = this.ctx.currentTime;
     const vol = Math.max(0.1, Math.min(1, intensity)) * 0.55;
+    let outNode: AudioNode = this.ambientGain;
+    let panner: StereoPannerNode | null = null;
+    if (typeof this.ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.01) {
+      panner = this.ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      panner.connect(this.ambientGain);
+      outNode = panner;
+    }
 
     // Initial high-energy crack routed via ambientGain -> concussionLP
     const crack = this.ctx.createBufferSource();
@@ -231,7 +244,7 @@ export class SoundEngine {
     cg.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
     crack.connect(hp);
     hp.connect(cg);
-    cg.connect(this.ambientGain);
+    cg.connect(outNode);
     this.autoDisconnect(crack, [hp, cg]);
     crack.start(now);
     crack.stop(now + 0.7);
@@ -249,8 +262,8 @@ export class SoundEngine {
     rg.gain.exponentialRampToValueAtTime(0.001, now + 2.9);
     rumble.connect(lp);
     lp.connect(rg);
-    rg.connect(this.ambientGain);
-    this.autoDisconnect(rumble, [lp, rg]);
+    rg.connect(outNode);
+    this.autoDisconnect(rumble, panner ? [lp, rg, panner] : [lp, rg]);
     rumble.start(now);
     rumble.stop(now + 3.0);
   }
@@ -353,6 +366,12 @@ export class SoundEngine {
   public updateStress(dt: number, lowHpRatio: number, holdingBreath: boolean): void {
     if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
     if (this.concussionTimer > 0) this.concussionTimer = Math.max(0, this.concussionTimer - dt);
+    // Subtle ambient bed ducking when health drops below ~40% (lowHpRatio > 0.25)
+    if (this.ambientGain) {
+      const lowHpDuck = lowHpRatio > 0.2 ? Math.max(0.45, 1 - lowHpRatio * 0.55) : 1.0;
+      const targetAmbient = this.ambientVolume * this.ambientDuckFactor * lowHpDuck;
+      this.ambientGain.gain.setTargetAtTime(targetAmbient, this.ctx.currentTime, 0.14);
+    }
     const stress = Math.max(lowHpRatio, holdingBreath ? 0.35 : 0);
     if (stress < 0.25) {
       this.heartAccum = 0;
@@ -691,14 +710,95 @@ export class SoundEngine {
     osc.stop(now + 0.1);
   }
 
-  public playFootstep(surface: MaterialSurface, sprinting: boolean, wet = false): void {
-    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+  public playWeaponReloadStage(weaponClass: WeaponClass, stage: 'out' | 'in' | 'bolt'): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    const isHeavy = weaponClass === 'LMG' || weaponClass === 'SR';
+    const isShotgun = weaponClass === 'SG';
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = stage === 'bolt' && (isHeavy || isShotgun) ? 'sawtooth' : 'triangle';
+
+    if (stage === 'out') {
+      const f0 = weaponClass === 'SMG' || weaponClass === 'PISTOL' ? 540 : isHeavy ? 290 : 420;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.42, now + (isHeavy ? 0.11 : 0.065));
+      gain.gain.setValueAtTime(isHeavy ? 0.19 : 0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (isHeavy ? 0.12 : 0.08));
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      this.autoDisconnect(osc, [gain]);
+      osc.start(now);
+      osc.stop(now + 0.14);
+      return;
+    }
+
+    if (stage === 'in') {
+      const f0 = weaponClass === 'LMG' ? 210 : isShotgun ? 340 : 280;
+      const f1 = weaponClass === 'SMG' || weaponClass === 'PISTOL' ? 840 : isHeavy ? 520 : 640;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + 0.06);
+      gain.gain.setValueAtTime(isHeavy ? 0.2 : 0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      this.autoDisconnect(osc, [gain]);
+      osc.start(now);
+      osc.stop(now + 0.12);
+      return;
+    }
+
+    // Bolt / rack / pump / belt latch stage
+    const rackStart = isShotgun ? 580 : weaponClass === 'SR' ? 860 : weaponClass === 'LMG' ? 420 : 760;
+    const rackEnd = isShotgun ? 210 : weaponClass === 'SR' ? 280 : 320;
+    osc.frequency.setValueAtTime(rackStart, now);
+    osc.frequency.exponentialRampToValueAtTime(rackEnd, now + (isShotgun ? 0.12 : 0.09));
+    gain.gain.setValueAtTime(isShotgun || isHeavy ? 0.2 : 0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isShotgun ? 0.14 : 0.1));
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    this.autoDisconnect(osc, [gain]);
+    osc.start(now);
+    osc.stop(now + 0.15);
+
+    if ((isShotgun || weaponClass === 'SR') && this.noiseBuffer) {
+      const scrape = this.ctx.createBufferSource();
+      scrape.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(isShotgun ? 1850 : 2600, now);
+      bp.Q.value = 2.6;
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.09, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      scrape.connect(bp);
+      bp.connect(sg);
+      sg.connect(this.sfxGain);
+      this.autoDisconnect(scrape, [bp, sg]);
+      scrape.start(now);
+      scrape.stop(now + 0.1);
+    }
+  }
+
+  public playFootstep(
+    surface: MaterialSurface,
+    sprinting: boolean,
+    wet = false,
+    worldPos?: Vec3,
+    occlusion?: OcclusionResult
+  ): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const isRemote = Boolean(worldPos);
+    const acquiredVoice = isRemote ? this.voicePool.tryAcquire() : false;
+    if (isRemote && !acquiredVoice) return;
+    const now = this.ctx.currentTime;
+    const panWrap = this.makePanner(worldPos);
+    const dest = panWrap?.node ?? this.sfxGain;
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.value = wet
+    const baseFreq = wet
       ? 1850
       : surface === 'glass'
         ? 2900
@@ -711,14 +811,21 @@ export class SoundEngine {
               : surface === 'tile'
                 ? 920
                 : 390;
+    filter.frequency.value = occlusion ? Math.min(baseFreq, occlusion.lowPassHz * 0.85) : baseFreq;
     filter.Q.value = wet ? 1.8 : surface === 'metal' ? 3.2 : 1.1;
+    const occGain = occlusion ? occlusion.gainScale : 1.0;
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime((sprinting ? 0.1 : 0.052) * (wet ? 1.25 : 1), now);
+    const peak = (sprinting ? 0.1 : 0.052) * (wet ? 1.25 : 1) * occGain * (isRemote ? 0.85 : 1.0);
+    gain.gain.setValueAtTime(Math.max(0.004, peak), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + (wet ? 0.095 : 0.068));
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(this.sfxGain);
-    this.autoDisconnect(noise, [filter, gain]);
+    gain.connect(dest);
+    this.autoDisconnect(
+      noise,
+      panWrap?.panner ? [filter, gain, panWrap.panner] : [filter, gain],
+      acquiredVoice
+    );
     noise.start(now);
     noise.stop(now + 0.11);
   }
@@ -843,6 +950,88 @@ export class SoundEngine {
     this.stormGain = g;
   }
 
+  public startMapAmbient(mapId: string): void {
+    this.stopMapAmbient();
+    if (!this.ctx || !this.ambientGain || !this.noiseBuffer || this.ambientVolume <= 0.01) return;
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.loop = true;
+
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+
+      if (mapId === 'breakwater') {
+        // Coastal surf swell
+        filter.type = 'bandpass';
+        filter.frequency.value = 340;
+        filter.Q.value = 0.65;
+        gain.gain.value = 0.048;
+        lfo.frequency.value = 0.14;
+        lfoGain.gain.value = 0.025;
+      } else if (mapId === 'relay') {
+        // High-voltage transformer hum + wind air
+        filter.type = 'lowpass';
+        filter.frequency.value = 260;
+        gain.gain.value = 0.032;
+        lfo.frequency.value = 0.32;
+        lfoGain.gain.value = 0.012;
+      } else if (mapId === 'iron_crossing') {
+        // Subway ventilation rumble
+        filter.type = 'lowpass';
+        filter.frequency.value = 180;
+        gain.gain.value = 0.042;
+        lfo.frequency.value = 0.22;
+        lfoGain.gain.value = 0.015;
+      } else {
+        // Drydock harbor wind & gantry air
+        filter.type = 'bandpass';
+        filter.frequency.value = 460;
+        filter.Q.value = 0.5;
+        gain.gain.value = 0.03;
+        lfo.frequency.value = 0.18;
+        lfoGain.gain.value = 0.014;
+      }
+
+      lfo.connect(lfoGain);
+      lfoGain.connect(gain.gain);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ambientGain);
+      src.start();
+      lfo.start();
+
+      this.mapAmbientNode = src;
+      this.mapAmbientFilter = filter;
+      this.mapAmbientGain = gain;
+      this.mapAmbientLfo = lfo;
+      this.mapAmbientLfoGain = lfoGain;
+    } catch {
+      // Ambient optional
+    }
+  }
+
+  public stopMapAmbient(): void {
+    try {
+      this.mapAmbientNode?.stop();
+      this.mapAmbientNode?.disconnect();
+      this.mapAmbientLfo?.stop();
+      this.mapAmbientLfo?.disconnect();
+      this.mapAmbientFilter?.disconnect();
+      this.mapAmbientGain?.disconnect();
+      this.mapAmbientLfoGain?.disconnect();
+    } catch {
+      // Already stopped
+    }
+    this.mapAmbientNode = null;
+    this.mapAmbientFilter = null;
+    this.mapAmbientGain = null;
+    this.mapAmbientLfo = null;
+    this.mapAmbientLfoGain = null;
+  }
+
   public stopStormBed(): void {
     if (this.stormStopTimer) {
       clearTimeout(this.stormStopTimer);
@@ -955,6 +1144,7 @@ export class SoundEngine {
   }
 
   public dispose(): void {
+    this.stopMapAmbient();
     for (const t of this.reverbInitTimers) clearTimeout(t);
     this.reverbInitTimers = [];
     if (this.stormStopTimer) {

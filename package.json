@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs",
+    "check:chunks": "node scripts/check-server-chunks.mjs",
     "clean": "next clean"
   },
   "dependencies": {

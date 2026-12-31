@@ -9,6 +9,7 @@ import {
   loadProfile,
   resetCareerProfile,
   saveProfile,
+  upsertRangeBestScore,
 } from '../game/storage/Persistence';
 import {
   AppScreen,
@@ -31,6 +32,7 @@ import { MatchSummary } from './MatchSummary';
 import { PauseOverlay } from './PauseOverlay';
 import { Scoreboard } from './Scoreboard';
 import { SettingsModal } from './SettingsModal';
+import { TouchControls, VirtualAction } from './TouchControls';
 
 export function MeridianApp() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
@@ -112,9 +114,9 @@ export function MeridianApp() {
       active.settings,
       {
         onHudUpdate: (nextHud) => setHud(nextHud),
-        onMatchEnd: (matchSummary, weaponKillsDelta) => {
+        onMatchEnd: (matchSummary, weaponKillsDelta, weaponStatsDelta) => {
           const { profile: updated, newlyCompletedChallenges, challengeXpAwarded } =
-            applyMatchToProfile(profileRef.current, matchSummary, weaponKillsDelta);
+            applyMatchToProfile(profileRef.current, matchSummary, weaponKillsDelta, weaponStatsDelta);
           profileRef.current = updated;
           setProfile(updated);
           persistProfile(updated);
@@ -131,6 +133,15 @@ export function MeridianApp() {
           });
           setScreen('summary');
           setPaused(false);
+        },
+        onRangeDrillComplete: (result) => {
+          const { profile: updated, isNewBest } = upsertRangeBestScore(profileRef.current, result);
+          if (isNewBest) {
+            profileRef.current = updated;
+            setProfile(updated);
+            persistProfile(updated);
+            showToast(`New ${result.drillId.toUpperCase()} Best: ${result.score} PTS (${result.accuracyPct}%)`);
+          }
         },
         onPauseChange: (isPaused) => {
           setPaused(isPaused);
@@ -380,10 +391,25 @@ export function MeridianApp() {
           crosshair={profile.settings.crosshair}
           hudScale={profile.settings.hudScale}
           keybinds={profile.settings.keybinds}
+          captionsEnabled={profile.settings.captionsEnabled}
+          highContrastOutlines={profile.settings.highContrastOutlines}
           onTriggerStreak={(id: ScorestreakId) => engineRef.current?.triggerScorestreak(id)}
           onToggleCamera={() => engineRef.current?.toggleCameraMode()}
           onResumePointerLock={() => engineRef.current?.requestPointerLockSafe()}
           onSkipKillcam={() => engineRef.current?.skipKillcam()}
+          onSelectRangeDrill={(drillId) => engineRef.current?.setRangeDrill(drillId)}
+          onResetRangeDrill={() => engineRef.current?.resetRangeDrill()}
+        />
+      )}
+
+      {/* Mobile Touch Controls (auto-hidden on fine-pointer desktops) */}
+      {screen === 'playing' && !hud?.killcam?.active && (
+        <TouchControls
+          onMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
+          onLook={(dx, dy) => engineRef.current?.addVirtualLook(dx, dy)}
+          onAction={(action: VirtualAction, pressed: boolean) =>
+            engineRef.current?.setVirtualAction(action, pressed)
+          }
         />
       )}
 

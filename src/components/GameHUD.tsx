@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_KEYBINDS, formatKeyCode } from '../game/core/InputManager';
 import { SCORESTREAK_LIST } from '../game/data/weapons';
-import { CrosshairSettings, GameHUDState, ScorestreakId } from '../game/types';
+import { CrosshairSettings, GameHUDState, RangeDrillId, ScorestreakId } from '../game/types';
 import { MinimapCanvas } from './MinimapCanvas';
 
 interface GameHUDProps {
@@ -21,10 +21,14 @@ interface GameHUDProps {
   crosshair?: CrosshairSettings;
   hudScale?: number;
   keybinds?: Record<string, string>;
+  captionsEnabled?: boolean;
+  highContrastOutlines?: boolean;
   onTriggerStreak: (id: ScorestreakId) => void;
   onToggleCamera: () => void;
   onResumePointerLock: () => void;
   onSkipKillcam: () => void;
+  onSelectRangeDrill?: (drillId: RangeDrillId) => void;
+  onResetRangeDrill?: () => void;
 }
 
 function formatClock(sec: number): string {
@@ -60,12 +64,17 @@ function GameHUDImpl({
   crosshair,
   hudScale = 1,
   keybinds,
+  captionsEnabled = false,
+  highContrastOutlines = false,
   onTriggerStreak,
   onToggleCamera,
   onResumePointerLock,
   onSkipKillcam,
+  onSelectRangeDrill,
+  onResetRangeDrill,
 }: GameHUDProps) {
   const safeScale = Math.max(0.8, Math.min(1.25, hudScale));
+  const hcBorder = highContrastOutlines ? 'ring-1 ring-white/80' : '';
   const showHitmarker =
     hud.lastHitmarker !== null && hud.snapshotTime - hud.lastHitmarker.timestamp < 175;
   const hmType = hud.lastHitmarker?.type;
@@ -441,9 +450,24 @@ function GameHUDImpl({
         ))}
       </div>
 
+      {/* Callout Captions Strip (Accessibility) */}
+      {captionsEnabled && hud.calloutCaption && hud.snapshotTime - hud.calloutCaption.timestamp < 3600 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed left-1/2 bottom-38 -translate-x-1/2 bg-[#090C11]/92 border px-4 py-1 text-xs font-mono-num tracking-wider uppercase ${
+            hud.calloutCaption.faction === 'helio'
+              ? 'border-cyan-400/70 text-cyan-200'
+              : 'border-amber-400/70 text-amber-200'
+          } ${hcBorder}`}
+        >
+          [{hud.calloutCaption.faction === 'helio' ? 'HELIO' : 'BRINE'}] {hud.calloutCaption.text}
+        </div>
+      )}
+
       {/* Survival Interact Prompt */}
       {hud.interactPrompt && (
-        <div className="fixed left-1/2 bottom-28 -translate-x-1/2 bg-[#090C11]/92 border border-amber-500/60 px-5 py-2 font-display text-lg tracking-wider text-white">
+        <div className={`fixed left-1/2 bottom-28 -translate-x-1/2 bg-[#090C11]/92 border border-amber-500/60 px-5 py-2 font-display text-lg tracking-wider text-white ${hcBorder}`}>
           <span className={hud.interactPrompt.affordable ? 'text-amber-400' : 'text-red-400'}>
             {hud.interactPrompt.label}
           </span>
@@ -486,54 +510,99 @@ function GameHUDImpl({
         </div>
 
         {hud.mode === 'SURVIVAL' ? (
-          <div className="flex items-center gap-4 bg-[#090C11]/88 border border-amber-500/35 px-5 py-1.5 clip-tac-sm">
-            <div className="text-center">
-              <div className="text-[10px] tracking-widest text-slate-400 uppercase">Wave</div>
-              <div className="font-display text-2xl font-bold leading-none text-amber-400 font-mono-num">
-                {hud.wave}
+          <div className="flex flex-col items-center gap-1">
+            <div className={`flex items-center gap-4 bg-[#090C11]/88 border border-amber-500/35 px-5 py-1.5 clip-tac-sm ${hcBorder}`}>
+              <div className="text-center">
+                <div className="text-[10px] tracking-widest text-slate-400 uppercase">Wave</div>
+                <div className="font-display text-2xl font-bold leading-none text-amber-400 font-mono-num">
+                  {hud.wave}
+                </div>
+              </div>
+              <div className="h-6 w-[1px] bg-white/15" />
+              <div className="text-center">
+                <div className="text-[10px] tracking-widest text-slate-400 uppercase">
+                  {hud.waveIntermissionSec > 0 ? 'Next Wave' : 'Hostiles'}
+                </div>
+                <div className="font-display text-2xl font-bold leading-none text-white font-mono-num">
+                  {hud.waveIntermissionSec > 0 ? `${hud.waveIntermissionSec}s` : hud.infectedRemaining}
+                </div>
+              </div>
+              <div className="h-6 w-[1px] bg-white/15" />
+              <div className="text-center">
+                <div className="text-[10px] tracking-widest text-slate-400 uppercase">Credits</div>
+                <div className="font-display text-2xl font-bold leading-none text-cyan-300 font-mono-num">
+                  {hud.credits}
+                </div>
               </div>
             </div>
-            <div className="h-6 w-[1px] bg-white/15" />
-            <div className="text-center">
-              <div className="text-[10px] tracking-widest text-slate-400 uppercase">
-                {hud.waveIntermissionSec > 0 ? 'Next Wave' : 'Hostiles'}
+            {hud.outageWave && (
+              <div className="bg-cyan-950/90 border border-cyan-400/75 px-3 py-0.5 text-[10px] font-mono-num font-bold tracking-widest text-cyan-200 uppercase">
+                Outage Wave · Storm Surge
               </div>
-              <div className="font-display text-2xl font-bold leading-none text-white font-mono-num">
-                {hud.waveIntermissionSec > 0 ? `${hud.waveIntermissionSec}s` : hud.infectedRemaining}
-              </div>
-            </div>
-            <div className="h-6 w-[1px] bg-white/15" />
-            <div className="text-center">
-              <div className="text-[10px] tracking-widest text-slate-400 uppercase">Credits</div>
-              <div className="font-display text-2xl font-bold leading-none text-cyan-300 font-mono-num">
-                {hud.credits}
-              </div>
-            </div>
+            )}
           </div>
         ) : hud.mode === 'RANGE' ? (
-          <div className="flex items-center gap-4 bg-[#090C11]/88 border border-cyan-500/35 px-5 py-1.5 clip-tac-sm">
-            <span className="font-display text-lg font-bold tracking-wider text-cyan-300 uppercase">
-              Live Firing Range
-            </span>
-            <span className="text-xs text-slate-400 font-mono-num">10M · 25M · 50M</span>
+          <div className={`flex flex-col items-center gap-1.5 bg-[#090C11]/90 border border-cyan-500/40 px-4 py-1.5 clip-tac-sm pointer-events-auto ${hcBorder}`}>
+            <div className="flex items-center gap-3">
+              <span className="font-display text-base font-bold tracking-wider text-cyan-300 uppercase">
+                Firing Range
+              </span>
+              <div className="flex items-center gap-1">
+                {(['free', 'flick', 'tracking', 'recoil'] as RangeDrillId[]).map((d) => {
+                  const active = (hud.rangeStats?.drillId ?? 'free') === d;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      tabIndex={-1}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onSelectRangeDrill?.(d);
+                      }}
+                      className={`px-2 py-0.5 text-[10px] font-mono-num uppercase border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-cyan-500 text-slate-950 border-cyan-200 font-bold'
+                          : 'bg-slate-900/80 text-slate-300 border-white/15 hover:border-cyan-400/60'
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  );
+                })}
+              </div>
+              {hud.rangeStats?.drillId && hud.rangeStats.drillId !== 'free' && (
+                <span className="font-mono-num text-xs font-semibold text-amber-300">
+                  {formatClock(hud.rangeStats.drillTimeRemainingSec ?? 0)}
+                </span>
+              )}
+            </div>
           </div>
         ) : (
-          <div className="flex items-center gap-3 bg-[#090C11]/88 border border-white/15 px-4 py-1.5 clip-tac-sm">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-bold tracking-widest text-cyan-300 uppercase">Helio</span>
-              <span className="font-display text-2xl font-bold leading-none text-white font-mono-num">
-                {hud.scoreHelio}
-              </span>
+          <div className="flex flex-col items-center gap-1">
+            <div className={`flex items-center gap-3 bg-[#090C11]/88 border border-white/15 px-4 py-1.5 clip-tac-sm ${hcBorder}`}>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-bold tracking-widest text-cyan-300 uppercase">Helio</span>
+                <span className="font-display text-2xl font-bold leading-none text-white font-mono-num">
+                  {hud.scoreHelio}
+                </span>
+              </div>
+              <div className="px-2.5 py-0.5 bg-slate-900 border border-white/10 font-mono-num text-sm font-semibold text-amber-400">
+                {formatClock(hud.timeRemainingSec)}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-display text-2xl font-bold leading-none text-white font-mono-num">
+                  {hud.scoreBrine}
+                </span>
+                <span className="text-[10px] font-bold tracking-widest text-red-400 uppercase">Brine</span>
+              </div>
             </div>
-            <div className="px-2.5 py-0.5 bg-slate-900 border border-white/10 font-mono-num text-sm font-semibold text-amber-400">
-              {formatClock(hud.timeRemainingSec)}
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="font-display text-2xl font-bold leading-none text-white font-mono-num">
-                {hud.scoreBrine}
-              </span>
-              <span className="text-[10px] font-bold tracking-widest text-red-400 uppercase">Brine</span>
-            </div>
+            {hud.mode === 'KC' && (
+              <div className="flex items-center gap-3 bg-[#090C11]/85 border border-white/12 px-3 py-0.5 text-[10px] font-mono-num uppercase">
+                <span className="text-cyan-300">Confirmed {hud.tagsConfirmed ?? 0}</span>
+                <span className="text-slate-600">·</span>
+                <span className="text-amber-300">Denied {hud.tagsDenied ?? 0}</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -646,7 +715,7 @@ function GameHUDImpl({
 
       {/* Bottom-Left: Health, Stance, Sprint */}
       <div
-        className="fixed bottom-5 left-5 bg-[#090C11]/88 border border-white/15 px-4 py-2.5 clip-tac-sm flex flex-col gap-1.5 w-52"
+        className={`fixed bottom-5 left-5 bg-[#090C11]/88 border border-white/15 px-4 py-2.5 clip-tac-sm flex flex-col gap-1.5 w-52 ${hcBorder}`}
         style={{ transform: `scale(${safeScale})`, transformOrigin: 'bottom left' }}
       >
         <div className="flex items-end justify-between">
@@ -678,35 +747,112 @@ function GameHUDImpl({
         </div>
       </div>
 
-      {/* Bottom-Center: Firing Range Stats */}
+      {/* Bottom-Center: Firing Range Stats + Drill Telemetry & Recoil Plot */}
       {hud.rangeStats && (
         <div
-          className="fixed bottom-5 left-1/2 bg-[#090C11]/88 border border-white/15 px-5 py-2 flex items-center gap-6"
+          className="fixed bottom-5 left-1/2 flex flex-col items-center gap-1.5"
           style={{ transform: `translateX(-50%) scale(${safeScale})`, transformOrigin: 'bottom center' }}
         >
-          <div className="text-center">
-            <div className="text-[10px] tracking-widest text-slate-400 uppercase">Last Hit</div>
-            <div className="font-display text-2xl font-bold text-amber-400 font-mono-num leading-none">
-              {hud.rangeStats.lastDamage}
+          {hud.rangeStats.drillFinished && (
+            <div className="bg-amber-500/20 border border-amber-400/75 px-4 py-1 flex items-center gap-3 text-[11px] font-mono-num text-amber-200 pointer-events-auto">
+              <span className="font-bold uppercase">
+                Drill Complete · {hud.rangeStats.drillScore ?? 0} PTS
+                {hud.rangeStats.drillIsNewBest ? ' · NEW BEST' : ''}
+              </span>
+              {hud.rangeStats.drillBestScore !== undefined && (
+                <span className="text-slate-300">PB {hud.rangeStats.drillBestScore}</span>
+              )}
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onResetRangeDrill?.();
+                }}
+                className="px-2 py-0.5 bg-amber-500 text-slate-950 font-bold uppercase cursor-pointer"
+              >
+                Reset [R]
+              </button>
             </div>
-          </div>
-          <div className="text-center">
-            <div className="text-[10px] tracking-widest text-slate-400 uppercase">Zone</div>
-            <div className="font-display text-xl font-bold text-white uppercase leading-none">
-              {hud.rangeStats.lastZone ?? '--'}
-            </div>
-          </div>
-          <div className="text-center">
-            <div className="text-[10px] tracking-widest text-slate-400 uppercase">Range</div>
-            <div className="font-display text-xl font-bold text-cyan-300 font-mono-num leading-none">
-              {hud.rangeStats.lastDistance}m
-            </div>
-          </div>
-          <div className="text-center">
-            <div className="text-[10px] tracking-widest text-slate-400 uppercase">DPS</div>
-            <div className="font-display text-2xl font-bold text-white font-mono-num leading-none">
-              {hud.rangeStats.dps}
-            </div>
+          )}
+          <div className={`bg-[#090C11]/88 border border-white/15 px-5 py-2 flex items-center gap-5 ${hcBorder}`}>
+            {hud.rangeStats.drillId && hud.rangeStats.drillId !== 'free' ? (
+              <>
+                <div className="text-center">
+                  <div className="text-[10px] tracking-widest text-slate-400 uppercase">Score</div>
+                  <div className="font-display text-2xl font-bold text-amber-400 font-mono-num leading-none">
+                    {hud.rangeStats.drillScore ?? 0}
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] tracking-widest text-slate-400 uppercase">Combo</div>
+                  <div className="font-display text-xl font-bold text-cyan-300 font-mono-num leading-none">
+                    {hud.rangeStats.drillCombo ?? 0}x
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] tracking-widest text-slate-400 uppercase">Acc</div>
+                  <div className="font-display text-xl font-bold text-white font-mono-num leading-none">
+                    {hud.rangeStats.drillAccuracyPct ?? 0}%
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] tracking-widest text-slate-400 uppercase">Hits / Shots</div>
+                  <div className="font-display text-xl font-bold text-slate-200 font-mono-num leading-none">
+                    {hud.rangeStats.drillTargetsHit ?? hud.rangeStats.hits}/{hud.rangeStats.drillShots ?? 0}
+                  </div>
+                </div>
+                {hud.rangeStats.recoilPlot && hud.rangeStats.recoilPlot.length > 0 && (
+                  <svg
+                    width="58"
+                    height="58"
+                    viewBox="-30 -30 60 60"
+                    className="bg-slate-950/90 border border-cyan-500/35 shrink-0"
+                    aria-label="Recoil dispersion plot"
+                  >
+                    <line x1="-30" y1="0" x2="30" y2="0" stroke="rgba(148,163,184,0.28)" strokeWidth="0.6" />
+                    <line x1="0" y1="-30" x2="0" y2="30" stroke="rgba(148,163,184,0.28)" strokeWidth="0.6" />
+                    {hud.rangeStats.recoilPlot.map((pt, i) => (
+                      <circle
+                        key={i}
+                        cx={Math.max(-26, Math.min(26, pt.dx * 10))}
+                        cy={Math.max(-26, Math.min(26, -pt.dy * 10))}
+                        r="1.7"
+                        fill={i === hud.rangeStats!.recoilPlot!.length - 1 ? '#f59e0b' : '#22d3ee'}
+                        opacity={0.45 + 0.55 * ((i + 1) / hud.rangeStats!.recoilPlot!.length)}
+                      />
+                    ))}
+                  </svg>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="text-center">
+                  <div className="text-[10px] tracking-widest text-slate-400 uppercase">Last Hit</div>
+                  <div className="font-display text-2xl font-bold text-amber-400 font-mono-num leading-none">
+                    {hud.rangeStats.lastDamage}
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] tracking-widest text-slate-400 uppercase">Zone</div>
+                  <div className="font-display text-xl font-bold text-white uppercase leading-none">
+                    {hud.rangeStats.lastZone ?? '--'}
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] tracking-widest text-slate-400 uppercase">Range</div>
+                  <div className="font-display text-xl font-bold text-cyan-300 font-mono-num leading-none">
+                    {hud.rangeStats.lastDistance}m
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] tracking-widest text-slate-400 uppercase">DPS</div>
+                  <div className="font-display text-2xl font-bold text-white font-mono-num leading-none">
+                    {hud.rangeStats.dps}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -717,6 +863,11 @@ function GameHUDImpl({
         style={{ transform: `scale(${safeScale})`, transformOrigin: 'bottom right' }}
       >
         <div className="flex items-center gap-2 pointer-events-auto">
+          {hud.laserActive && (
+            <span className="bg-emerald-950/90 border border-emerald-400/60 px-2 py-1 text-[10px] font-mono-num font-bold tracking-wider text-emerald-300 uppercase">
+              Laser
+            </span>
+          )}
           <button
             type="button"
             tabIndex={-1}
@@ -732,7 +883,23 @@ function GameHUDImpl({
           </button>
         </div>
 
-        <div className="bg-[#090C11]/88 border border-white/15 px-4 py-2.5 clip-tac-sm flex items-end gap-4">
+        {(hud.barrelHeat ?? 0) > 0.35 && (
+          <div className="w-44 flex items-center gap-2 bg-[#090C11]/85 border border-amber-500/40 px-2 py-0.5">
+            <span className="text-[9px] font-mono-num text-amber-300 uppercase tracking-wider shrink-0">
+              Heat
+            </span>
+            <div className="flex-1 h-1.5 bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full transition-all duration-75 ${
+                  (hud.barrelHeat ?? 0) > 0.78 ? 'bg-red-500' : 'bg-amber-400'
+                }`}
+                style={{ width: `${Math.min(100, (hud.barrelHeat ?? 0) * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className={`bg-[#090C11]/88 border border-white/15 px-4 py-2.5 clip-tac-sm flex items-end gap-4 ${hcBorder}`}>
           <div className="flex flex-col items-start">
             <span className="font-mono-num text-[10px] tracking-widest text-amber-400">
               {hud.weaponCode}

@@ -116,7 +116,11 @@ export function Scoreboard({
       <div className="w-[min(960px,95vw)] bg-[#0B0F16]/95 border border-white/15 p-6 clip-tac">
         <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-5">
           <h2 className="font-display text-2xl font-bold tracking-wider text-white uppercase">
-            {mode === 'RANGE' ? 'Firing Range Telemetry' : `Match Scoreboard · ${mode}`}
+            {mode === 'RANGE'
+              ? 'Firing Range Telemetry'
+              : mode === 'KC'
+                ? 'Match Scoreboard · Kill Confirmed'
+                : `Match Scoreboard · ${mode}`}
           </h2>
           <span className="text-xs font-mono-num text-slate-400">HOLD TAB</span>
         </div>
