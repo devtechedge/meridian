@@ -770,6 +770,23 @@ export interface MapCareerStats {
   wins: number;
 }
 
+export interface ModeCareerStats {
+  matches: number;
+  wins: number;
+  kills: number;
+}
+
+export interface DailyContractProgress {
+  id: string;
+  dateUtc: string;
+  label: string;
+  metric: 'kills' | 'headshots' | 'wins' | 'matches';
+  progress: number;
+  goal: number;
+  xpReward: number;
+  completed: boolean;
+}
+
 export interface CareerStats {
   xp: number;
   rank: number;
@@ -783,7 +800,10 @@ export interface CareerStats {
   highestWave: number;
   weaponKills: Partial<Record<WeaponId, number>>;
   weaponStats?: Partial<Record<WeaponId, WeaponCareerStats>>;
+  weaponMasteryStars?: Partial<Record<WeaponId, number>>;
   mapStats?: Partial<Record<MapId, MapCareerStats>>;
+  modeStats?: Partial<Record<GameMode, ModeCareerStats>>;
+  dailyContracts?: DailyContractProgress[];
   medals?: string[];
   rangeBestScores?: RangeBestScore[];
   survivalHighScores: SurvivalHighScore[];

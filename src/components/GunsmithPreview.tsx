@@ -5,12 +5,15 @@ import * as THREE from 'three';
 import { disposeObjectTree } from '../game/rendering/Disposal';
 import { buildWeaponMesh } from '../game/rendering/MeshBuilders';
 import { TextureFactory } from '../game/rendering/TextureFactory';
-import { AttachmentSelection, CamoId, WeaponId } from '../game/types';
+import { AttachmentSelection, CamoId, ReticleShape, WeaponId } from '../game/types';
 
 interface GunsmithPreviewProps {
   weaponId: WeaponId;
   attachments: AttachmentSelection;
   camo: CamoId;
+  weaponWear?: number;
+  reticleShape?: ReticleShape;
+  reticleColor?: string;
 }
 
 let cachedSoftwareGl: boolean | null = null;
@@ -37,7 +40,14 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreviewProps) {
+export function GunsmithPreview({
+  weaponId,
+  attachments,
+  camo,
+  weaponWear,
+  reticleShape,
+  reticleColor,
+}: GunsmithPreviewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const didMountBuildRef = useRef(false);
   const stateRef = useRef<{
@@ -279,7 +289,11 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
     st.requestRender = requestRender;
 
     // Build initial weapon mesh once and paint first frame synchronously
-    const rig = buildWeaponMesh(weaponId, attachments, camo, textures, false);
+    const rig = buildWeaponMesh(weaponId, attachments, camo, textures, false, {
+      weaponWear,
+      reticleShape,
+      reticleColor,
+    });
     weaponHolder.add(rig.group);
     didMountBuildRef.current = true;
     doRender();
@@ -369,10 +383,14 @@ export function GunsmithPreview({ weaponId, attachments, camo }: GunsmithPreview
     }
     disposeObjectTree(st.weaponGroup, (m) => st.textures?.isSharedMaterial(m) ?? false);
     st.weaponGroup.clear();
-    const rig = buildWeaponMesh(weaponId, attachments, camo, st.textures, false);
+    const rig = buildWeaponMesh(weaponId, attachments, camo, st.textures, false, {
+      weaponWear,
+      reticleShape,
+      reticleColor,
+    });
     st.weaponGroup.add(rig.group);
     st.requestRender?.();
-  }, [weaponId, attachments, camo]);
+  }, [weaponId, attachments, camo, weaponWear, reticleShape, reticleColor]);
 
   return (
     <div className="relative w-full h-full min-h-[260px] bg-[#0C1118] border border-white/10">

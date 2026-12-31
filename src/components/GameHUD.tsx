@@ -627,11 +627,31 @@ function GameHUDImpl({
                     BOMB {hud.searchState.bombPlantedSite} · {Math.ceil(hud.searchState.bombTimerSec)}s
                   </span>
                 )}
+                {hud.searchState.plantProgress > 0.02 && (
+                  <span className="flex items-center gap-1.5 text-amber-300 font-bold">
+                    <svg viewBox="0 0 24 24" className="w-4 h-4 -rotate-90">
+                      <circle cx="12" cy="12" r="9" fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="3" />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="9"
+                        fill="none"
+                        stroke="#f59e0b"
+                        strokeWidth="3"
+                        strokeDasharray={56.5}
+                        strokeDashoffset={56.5 * (1 - Math.min(1, hud.searchState.plantProgress))}
+                      />
+                    </svg>
+                    {hud.searchState.phase === 'planted' ? 'DEFUSING' : 'PLANTING'}
+                  </span>
+                )}
               </div>
             )}
             {hud.mode === 'GUNGAME' && hud.gunGameState && (
               <div className="flex items-center gap-3 bg-[#090C11]/88 border border-cyan-500/45 px-3 py-0.5 text-[10px] font-mono-num uppercase">
                 <span className="text-amber-300">Tier {hud.gunGameState.tier + 1}/{hud.gunGameState.maxTier + 1}</span>
+                <span className="text-slate-600">·</span>
+                <span className="text-emerald-300">Next: {hud.gunGameState.nextWeaponName}</span>
                 <span className="text-slate-600">·</span>
                 <span className="text-cyan-300">Lead: {hud.gunGameState.leaderName} ({hud.gunGameState.leaderTier + 1})</span>
               </div>
@@ -1003,7 +1023,7 @@ function GameHUDImpl({
       </div>
 
       {/* Subtle Pointer Lock click-to-aim prompt when unlocked inside sandbox */}
-      {!hud.pointerLocked && hud.phase === 'live' && !hud.streaksActive.orbitalTargeting && (
+      {!hud.pointerLocked && hud.phase === 'live' && !hud.streaksActive.orbitalTargeting && !(hud.mode === 'SEARCH' && hud.searchState?.phase === 'buy') && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 pointer-events-auto">
           <button
             type="button"

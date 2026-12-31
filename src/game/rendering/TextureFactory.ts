@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { CAMOS } from '../data/weapons';
-import { CamoId, MaterialSurface } from '../types';
+import { CamoId, MaterialSurface, ReticleShape } from '../types';
+import {
+  createCustomReticleCanvas,
+  createGlassCrackTexture,
+  createWeaponWearCanvas,
+} from './SurfaceWearAndReticles';
 
 function seededRand(seed: number): () => number {
   let s = seed % 2147483647;
@@ -2419,6 +2424,59 @@ export class TextureFactory {
         side: THREE.DoubleSide,
       })
     );
+  }
+
+  public getCustomReticleMaterial(shape: ReticleShape, colorHex: string): THREE.MeshBasicMaterial {
+    const safeColor = /^#[0-9a-fA-F]{6}$/.test(colorHex) ? colorHex.toLowerCase() : '#ff4b4b';
+    const key = `wpn_custom_reticle_${shape}_${safeColor}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshBasicMaterial | undefined;
+    if (cached) return cached;
+    const canvas = createCustomReticleCanvas(shape, safeColor, 128);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.texturesToDispose.push(tex);
+    return this.registerExtraMaterial(
+      key,
+      new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+  }
+
+  public getWeaponWearMaterial(
+    baseMat: THREE.MeshStandardMaterial,
+    wear: number
+  ): THREE.MeshStandardMaterial {
+    const bucket = Math.round(Math.max(0, Math.min(1, wear)) * 10);
+    const key = `wpn_wear_${baseMat.uuid}_${bucket}`;
+    const cached = this.extraMatCache.get(key) as THREE.MeshStandardMaterial | undefined;
+    if (cached) return cached;
+
+    const w = bucket / 10;
+    const mat = baseMat.clone();
+    const wearCanvas = createWeaponWearCanvas(w, 256);
+    const wearTex = new THREE.CanvasTexture(wearCanvas);
+    wearTex.wrapS = THREE.RepeatWrapping;
+    wearTex.wrapT = THREE.RepeatWrapping;
+    this.texturesToDispose.push(wearTex);
+
+    mat.roughness = Math.min(0.95, baseMat.roughness + w * 0.24);
+    mat.metalness = Math.min(0.95, baseMat.metalness + w * 0.16);
+    // Blend subtle gunmetal scratch map via emissiveMap? Better: bump/roughness variation preserves camo color!
+    mat.bumpMap = wearTex;
+    mat.bumpScale = 0.012 + w * 0.025;
+    mat.roughnessMap = wearTex;
+    return this.registerExtraMaterial(key, mat);
+  }
+
+  public getGlassCrackTexture(stage: 0 | 1 | 2 | 3): THREE.CanvasTexture {
+    const tex = createGlassCrackTexture(stage, 256);
+    this.texturesToDispose.push(tex);
+    return tex;
   }
 
   public getWeaponLightLensMaterial(): THREE.MeshStandardMaterial {

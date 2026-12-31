@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TextureFactory } from '../rendering/TextureFactory';
-import { Vec3 } from '../types';
+import { Vec3, WeaponClass } from '../types';
 
 export type FloorLookupFn = (x: number, z: number, y: number) => number;
 
@@ -49,6 +49,8 @@ interface CasingSlot {
   life: number;
   maxLife: number;
   gravity: number;
+  sx: number;
+  sy: number;
 }
 
 interface SmokeSlot {
@@ -359,6 +361,8 @@ export class ParticlePool {
         life: 0,
         maxLife: 1.2,
         gravity: -15,
+        sx: 1,
+        sy: 1,
       });
     }
     this.casingInst.instanceMatrix.needsUpdate = true;
@@ -644,7 +648,7 @@ export class ParticlePool {
     p.mesh.visible = true;
   }
 
-  public spawnCasing(pos: Vec3, rightDir: Vec3): void {
+  public spawnCasing(pos: Vec3, rightDir: Vec3, weaponClass: WeaponClass = 'AR'): void {
     const idx = this.casingCursor;
     this.casingCursor = (this.casingCursor + 1) % this.casings.length;
     const p = this.casings[idx];
@@ -661,6 +665,28 @@ export class ParticlePool {
     p.gravity = -15;
     p.maxLife = 1.2;
     p.life = p.maxLife;
+    if (weaponClass === 'SG') {
+      p.sx = 1.65;
+      p.sy = 1.35;
+      this.casingInst.setColorAt(idx, _color.setHex(0xff3b3b));
+    } else if (weaponClass === 'SR') {
+      p.sx = 1.15;
+      p.sy = 1.62;
+      this.casingInst.setColorAt(idx, _color.setHex(0xd4a94d));
+    } else if (weaponClass === 'LMG') {
+      p.sx = 1.2;
+      p.sy = 1.3;
+      this.casingInst.setColorAt(idx, _color.setHex(0xc89a3d));
+    } else if (weaponClass === 'PISTOL' || weaponClass === 'SMG') {
+      p.sx = 0.85;
+      p.sy = 0.68;
+      this.casingInst.setColorAt(idx, _color.setHex(0xd8b868));
+    } else {
+      p.sx = 1;
+      p.sy = 1;
+      this.casingInst.setColorAt(idx, _color.setHex(0xd1ab53));
+    }
+    if (this.casingInst.instanceColor) this.casingInst.instanceColor.needsUpdate = true;
     p.active = true;
     this.writeCasingMatrix(idx, p);
     this.casingDirty = true;
@@ -877,7 +903,7 @@ export class ParticlePool {
     _pos.set(p.x, p.y, p.z);
     _euler.set(p.rotX, p.rotY, 0);
     _quat.setFromEuler(_euler);
-    _scale.setScalar(1);
+    _scale.set(p.sx, p.sy, p.sx);
     _mat4.compose(_pos, _quat, _scale);
     this.casingInst.setMatrixAt(idx, _mat4);
   }

@@ -7,9 +7,16 @@ import {
   DestructibleKind,
   FactionId,
   InfectedType,
+  ReticleShape,
   WeaponId,
 } from '../types';
 import { TextureFactory } from './TextureFactory';
+
+export interface WeaponCustomizationVisuals {
+  weaponWear?: number;
+  reticleShape?: ReticleShape;
+  reticleColor?: string;
+}
 
 export interface WeaponMeshRig {
   group: THREE.Group;
@@ -20,6 +27,7 @@ export interface WeaponMeshRig {
   laserBeam: THREE.Mesh | null;
   laserDot: THREE.Mesh | null;
   lightCone?: THREE.Mesh | null;
+  barrelGlowMat?: THREE.MeshStandardMaterial | null;
   opticAnchor: THREE.Vector3;
 }
 
@@ -213,7 +221,8 @@ export function buildWeaponMesh(
   attachments: AttachmentSelection,
   camoId: CamoId,
   textures: TextureFactory,
-  forViewmodel = false
+  forViewmodel = false,
+  customization?: WeaponCustomizationVisuals
 ): WeaponMeshRig {
   const def = WEAPONS[weaponId];
   const group = new THREE.Group();
@@ -223,7 +232,10 @@ export function buildWeaponMesh(
   const parkerized = textures.getWeaponMetalMaterial('parkerized');
   const fdeMat = textures.getWeaponMetalMaterial('fde');
   const stainless = textures.getWeaponMetalMaterial('stainless');
-  const camoMat = camoId === 'matte_carbon' ? anodized : textures.getCamoMaterial(camoId);
+  const baseCamoMat = camoId === 'matte_carbon' ? anodized : textures.getCamoMaterial(camoId);
+  const wear = Math.max(0, Math.min(1, customization?.weaponWear ?? 0));
+  const camoMat =
+    wear > 0.04 ? textures.getWeaponWearMaterial(baseCamoMat, wear) : baseCamoMat;
 
   const polymerMat = textures.getPolymerMaterial();
   const rubberMat = textures.getRubberMaterial();
@@ -667,9 +679,12 @@ export function buildWeaponMesh(
     batch.add(new THREE.BoxGeometry(0.006, 0.01, 0.024), parkerized, [-0.019, opticY + 0.008, 0.014]);
     const lens = new THREE.Mesh(new THREE.CircleGeometry(0.016, 18), rubyLens);
     lens.position.set(0, opticY + 0.031, -0.012);
+    const reticleMat = customization?.reticleShape
+      ? textures.getCustomReticleMaterial(customization.reticleShape, customization.reticleColor ?? '#ff4b4b')
+      : textures.getReticleMaterial('red_dot');
     const reticle = new THREE.Mesh(
       new THREE.PlaneGeometry(0.018, 0.018),
-      textures.getReticleMaterial('red_dot')
+      reticleMat
     );
     reticle.name = 'redDotReticle';
     reticle.position.set(0, opticY + 0.031, 0.01);
@@ -687,9 +702,12 @@ export function buildWeaponMesh(
     batch.add(new THREE.BoxGeometry(0.046, 0.005, 0.068), fdeMat, [0, opticY + 0.048, 0.0]);
     const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.034, 0.03), coatedLens);
     glass.position.set(0, opticY + 0.03, 0.026);
+    const holoMat = customization?.reticleShape
+      ? textures.getCustomReticleMaterial(customization.reticleShape, customization.reticleColor ?? '#ff4b4b')
+      : textures.getReticleMaterial('holo');
     const holoRet = new THREE.Mesh(
       new THREE.PlaneGeometry(0.024, 0.024),
-      textures.getReticleMaterial('holo')
+      holoMat
     );
     holoRet.name = 'holoReticle';
     holoRet.position.set(0, opticY + 0.03, 0.027);
@@ -723,6 +741,27 @@ export function buildWeaponMesh(
   group.add(boltGroup);
   batch.flush(group, 'wpnBatch');
 
+  // Heated barrel-tip emissive sleeve (dark at rest, glows cherry-orange under sustained fire)
+  const barrelGlowMat = forViewmodel
+    ? new THREE.MeshStandardMaterial({
+        color: 0x262a30,
+        roughness: 0.42,
+        metalness: 0.85,
+        emissive: 0x000000,
+        emissiveIntensity: 0,
+      })
+    : null;
+  if (barrelGlowMat) {
+    const glowSleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0108, 0.0108, Math.min(0.14, barrelLen * 0.42), 10),
+      barrelGlowMat
+    );
+    glowSleeve.rotation.x = Math.PI / 2;
+    glowSleeve.position.set(0, 0.012, muzzleZ + Math.min(0.08, barrelLen * 0.28));
+    glowSleeve.name = 'barrelHeatSleeve';
+    group.add(glowSleeve);
+  }
+
   const muzzlePoint = new THREE.Object3D();
   muzzlePoint.position.set(0, 0.012, muzzleZ - 0.02);
   group.add(muzzlePoint);
@@ -731,7 +770,7 @@ export function buildWeaponMesh(
   ejectPoint.position.set(recW * 0.5 + 0.022, 0.02, 0.0);
   group.add(ejectPoint);
 
-  return { group, muzzlePoint, ejectPoint, boltGroup, magazineGroup, laserBeam, laserDot, lightCone, opticAnchor };
+  return { group, muzzlePoint, ejectPoint, boltGroup, magazineGroup, laserBeam, laserDot, lightCone, barrelGlowMat, opticAnchor };
 }
 
 export function buildViewmodelRig(
@@ -739,7 +778,8 @@ export function buildViewmodelRig(
   attachments: AttachmentSelection,
   camoId: CamoId,
   textures: TextureFactory,
-  faction: FactionId
+  faction: FactionId,
+  customization?: WeaponCustomizationVisuals
 ): ViewmodelRig {
   const root = new THREE.Group();
   const swayPivot = new THREE.Group();
@@ -817,7 +857,7 @@ export function buildViewmodelRig(
   rightArmMesh.position.set(0.038, -0.088, 0.12);
   rightArmMesh.rotation.set(0.08, 0.1, 0);
 
-  const weaponRig = buildWeaponMesh(weaponId, attachments, camoId, textures, true);
+  const weaponRig = buildWeaponMesh(weaponId, attachments, camoId, textures, true, customization);
 
   // Multi-plane incandescent volumetric plasma muzzle flash burst (additive!)
   const muzzleFlash = new THREE.Group();

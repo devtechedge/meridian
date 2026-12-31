@@ -280,6 +280,9 @@ export function GunsmithModal({
                 weaponId={slot.primaryWeapon}
                 attachments={slot.attachments}
                 camo={slot.camo}
+                weaponWear={slot.weaponWear}
+                reticleShape={slot.reticleShape}
+                reticleColor={slot.reticleColor}
               />
             </div>
 

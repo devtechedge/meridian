@@ -123,8 +123,27 @@ export function MeridianApp() {
       {
         onHudUpdate: (nextHud) => setHud(nextHud),
         onMatchEnd: (matchSummary, weaponKillsDelta, weaponStatsDelta) => {
-          const { profile: updated, newlyCompletedChallenges, challengeXpAwarded } =
+          const replay = engine.getLastMatchReplay();
+          const { profile: updatedBase, newlyCompletedChallenges, challengeXpAwarded, dailyXpAwarded } =
             applyMatchToProfile(profileRef.current, matchSummary, weaponKillsDelta, weaponStatsDelta);
+          const updated: SavedProfile = replay
+            ? {
+                ...updatedBase,
+                savedReplays: [
+                  {
+                    id: replay.id,
+                    mode: replay.mode,
+                    mapId: replay.mapId,
+                    dateIso: replay.dateIso,
+                    durationSec: replay.durationSec,
+                    playerKills: replay.playerKills,
+                    playerDeaths: replay.playerDeaths,
+                    victory: replay.victory,
+                  },
+                  ...(updatedBase.savedReplays ?? []).filter((r) => r.id !== replay.id),
+                ].slice(0, 5),
+              }
+            : updatedBase;
           profileRef.current = updated;
           setProfile(updated);
           persistProfile(updated);
@@ -132,6 +151,8 @@ export function MeridianApp() {
             showToast(
               `Challenge complete (+${challengeXpAwarded} XP): ${newlyCompletedChallenges[0].label}`
             );
+          } else if (dailyXpAwarded > 0) {
+            showToast(`Daily contract complete (+${dailyXpAwarded} XP)`);
           }
           engine.setCareerInfo(updated.callsign, updated.career.rank, updated.career.xp, updated.career.weaponKills);
           setSummary({
@@ -139,7 +160,7 @@ export function MeridianApp() {
             newlyCompletedChallenges,
             challengeXpAwarded,
           });
-          setLoadedReplay(engine.getLastMatchReplay());
+          setLoadedReplay(replay);
           setScreen('summary');
           setPaused(false);
         },

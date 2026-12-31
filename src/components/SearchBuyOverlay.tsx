@@ -19,7 +19,7 @@ export function SearchBuyOverlay({
 }: SearchBuyOverlayProps) {
   if (!visible) return null;
   return (
-    <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+    <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
       <div className="bg-[#090C11]/92 border border-amber-500/60 px-4 py-3 clip-tac-sm flex flex-col gap-2 min-w-[320px]">
         <div className="flex items-center justify-between text-xs font-mono-num uppercase">
           <span className="text-amber-400 font-bold">Round {round} · Buy Phase</span>

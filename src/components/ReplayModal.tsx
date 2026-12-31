@@ -148,16 +148,26 @@ export function ReplayModal({
                   <line x1="-34" y1="0" x2="34" y2="0" stroke="rgba(148,163,184,0.16)" strokeWidth="0.4" />
                   <line x1="0" y1="-38" x2="0" y2="38" stroke="rgba(148,163,184,0.16)" strokeWidth="0.4" />
                   {frame?.shots.map((s, idx) => (
-                    <line
-                      key={idx}
-                      x1={s.ox}
-                      y1={s.oz}
-                      x2={s.tx}
-                      y2={s.tz}
-                      stroke="#fbbf24"
-                      strokeWidth="0.45"
-                      opacity="0.85"
-                    />
+                    <g key={idx}>
+                      <line
+                        x1={s.ox}
+                        y1={s.oz}
+                        x2={s.tx}
+                        y2={s.tz}
+                        stroke={s.killed ? '#ef4444' : s.hitZone === 'head' ? '#22d3ee' : '#fbbf24'}
+                        strokeWidth={s.killed ? '0.75' : '0.45'}
+                        opacity="0.9"
+                      />
+                      <circle
+                        cx={s.tx}
+                        cy={s.tz}
+                        r={s.killed ? 1.4 : 0.75}
+                        fill="none"
+                        stroke={s.killed ? '#ef4444' : '#fde047'}
+                        strokeWidth="0.35"
+                        opacity="0.85"
+                      />
+                    </g>
                   ))}
                   {frame?.entities.map((e) =>
                     e.alive ? (

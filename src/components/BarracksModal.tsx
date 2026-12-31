@@ -206,6 +206,11 @@ export function BarracksModal({
                           {w.code}
                         </span>
                         <span className="font-display text-lg font-bold text-white">{w.name}</span>
+                        {(career.weaponMasteryStars?.[wid] ?? 0) > 0 && (
+                          <span className="ml-2 text-amber-400 text-xs">
+                            {'★'.repeat(career.weaponMasteryStars?.[wid] ?? 0)}
+                          </span>
+                        )}
                       </div>
                       <span className="font-mono-num text-sm text-cyan-300 font-semibold">
                         {kills}{nextCamo ? ` / ${nextCamo.unlockKills}` : ''}
@@ -274,6 +279,73 @@ export function BarracksModal({
                     </div>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {/* Daily Tactical Contracts (UTC-seeded, schema v6) */}
+          {career.dailyContracts && career.dailyContracts.length > 0 && (
+            <div>
+              <div className="flex items-center justify-between mb-2.5">
+                <div className="text-xs font-mono-num tracking-widest text-amber-400 uppercase">
+                  Daily Tactical Contracts
+                </div>
+                <div className="text-[10px] font-mono-num text-slate-400">
+                  {career.dailyContracts[0]?.dateUtc} UTC
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {career.dailyContracts.map((dc) => {
+                  const pct = Math.max(0, Math.min(100, Math.round((dc.progress / Math.max(1, dc.goal)) * 100)));
+                  return (
+                    <div
+                      key={dc.id}
+                      className={`p-3 border ${
+                        dc.completed
+                          ? 'bg-emerald-950/30 border-emerald-500/45'
+                          : 'bg-slate-900/55 border-amber-500/25'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs mb-1">
+                        <span className={dc.completed ? 'text-emerald-300 font-semibold' : 'text-white'}>
+                          {dc.label}
+                        </span>
+                        <span className="font-mono-num text-[10px] text-amber-300">+{dc.xpReward}</span>
+                      </div>
+                      <div className="h-1 bg-slate-800 overflow-hidden mb-1">
+                        <div
+                          className={dc.completed ? 'h-full bg-emerald-400' : 'h-full bg-amber-400'}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="text-[10px] font-mono-num text-slate-400 text-right">
+                        {dc.progress} / {dc.goal} {dc.completed ? '· DONE' : ''}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Mode Performance Breakdown (schema v6) */}
+          {career.modeStats && Object.keys(career.modeStats).length > 0 && (
+            <div>
+              <div className="text-xs font-mono-num tracking-widest text-slate-400 uppercase mb-2.5">
+                Mode Records
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {Object.entries(career.modeStats).map(([modeId, st]) =>
+                  st ? (
+                    <div key={modeId} className="bg-slate-900/50 border border-white/10 px-3 py-2">
+                      <div className="text-[10px] font-mono-num text-cyan-300 uppercase">{modeId}</div>
+                      <div className="text-sm font-mono-num text-white font-semibold">
+                        {st.wins}W / {st.matches}M
+                      </div>
+                      <div className="text-[10px] font-mono-num text-slate-400">{st.kills} KILLS</div>
+                    </div>
+                  ) : null
+                )}
               </div>
             </div>
           )}

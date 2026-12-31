@@ -134,20 +134,41 @@ import {
 } from '../modes/SearchAndDestroyMode';
 import { DynamicLightPool } from '../rendering/DynamicLightPool';
 import { PostProcessor } from '../rendering/PostProcessor';
+import type { KillcamShotEvent } from '../types';
 import {
+  beginTacticalReload,
+  computeWeaponErgonomics,
+  consumeShotAmmo,
   cycleFireMode,
+  finishTacticalReload,
   stepBarrelGlow,
 } from '../sim/ActorStateMachine';
 import {
+  AssistEntry,
   addNearMissSuppression,
+  attributeKillAssists,
   getFireModeModifiers,
+  resolveShotDamage,
   stepSuppression,
 } from '../sim/CombatResolver';
+import { INSTANT_RAYCAST_RANGE_M } from '../sim/BallisticsEngine';
+import { computeGlassCrackStage } from '../sim/DestructionRuntime';
+import {
+  RagdollBodyState,
+  computeFootGroundOffset,
+  computeUpperBodyAimOffset,
+  createRagdollState,
+  solveTwoBoneIK,
+  stepRagdollState,
+} from '../rendering/ProceduralIK';
+import { computeBarrelGlowColor } from '../rendering/SurfaceWearAndReticles';
 import {
   ActiveMapEventSnapshot,
   MapEventDirector,
 } from '../world/MapEventDirector';
+import { BallisticsSystem } from './BallisticsSystem';
 import { FullMatchReplay, ReplayRecorder } from './ReplayTheater';
+import { WorldPropRuntime } from './WorldPropRuntime';
 
 interface CombatActor {
   id: string;
@@ -420,6 +441,16 @@ export class GameEngine {
   private gunGameMode: GunGameMode | null = null;
   private replayRecorder = new ReplayRecorder(8);
   private lastMatchReplay: FullMatchReplay | null = null;
+  private recentReplayShots: KillcamShotEvent[] = [];
+  private ballisticsSystem = new BallisticsSystem();
+  private worldProps = new WorldPropRuntime();
+  private damageLogs = new Map<string, AssistEntry[]>();
+  private ragdolls = new Map<string, RagdollBodyState>();
+  private activeWindVec: Vec3 = { x: 0.4, y: 0, z: 0.1 };
+  private activeReloadDurationSec = 2.0;
+  private activeReloadIsEmpty = false;
+  private wasSearchBuyPhase = false;
+  private barrelGlowColor = new THREE.Color();
   private suppressionLevel = 0;
   private barrelGlow = 0;
   private chamberRound = true;
@@ -1223,6 +1254,12 @@ export class GameEngine {
     this.helioBlackboard.clear();
     this.brineBlackboard.clear();
     this.lightPool?.clear();
+    this.ballisticsSystem.clear();
+    this.worldProps.clear();
+    this.recentReplayShots = [];
+    this.damageLogs.clear();
+    this.ragdolls.clear();
+    this.wasSearchBuyPhase = false;
     this.activeEventHazardCollider = null;
     this.activeMapEvent = null;
     clearPathCache();
@@ -1272,7 +1309,11 @@ export class GameEngine {
       ? this.matchConfig.loadout.attachments
       : { optic: 'iron' as const, muzzle: 'standard' as const, barrel: 'standard' as const, underbarrel: 'none' as const, magazine: 'standard' as const };
     const camo = isPrim ? this.matchConfig.loadout.camo : 'matte_carbon';
-    this.viewmodel = buildViewmodelRig(wId, attach, camo, this.textures, 'helio');
+    this.viewmodel = buildViewmodelRig(wId, attach, camo, this.textures, 'helio', {
+      weaponWear: isPrim ? this.matchConfig.loadout.weaponWear : 0,
+      reticleShape: isPrim ? this.matchConfig.loadout.reticleShape : undefined,
+      reticleColor: isPrim ? this.matchConfig.loadout.reticleColor : undefined,
+    });
     this.viewmodel.root.position.set(0.18, -0.17, -0.32);
     this.camera.add(this.viewmodel.root);
   }
@@ -1329,6 +1370,14 @@ export class GameEngine {
     this.hardpointRing = built.hardpointRing;
     this.interactMarkers = built.interactMarkers;
     this.ownedMapTextures = built.ownedTextures;
+
+    this.worldProps.attachTo(this.dynamicGroup);
+    this.worldProps.buildForMap(
+      mapDef,
+      this.colliders,
+      this.matchConfig.mode === 'SEARCH',
+      this.searchMode?.sites
+    );
   }
 
   private spawnRangeTargets(): void {
@@ -1828,6 +1877,160 @@ export class GameEngine {
       this.colliders.push(evt.hazardBox);
     }
 
+    // Update live crosswind vector from AtmosphereSystem & step world props / events / S&D C4
+    const windSpeedMps = atmo.windStrength * 14.0;
+    this.activeWindVec = {
+      x: Math.cos(atmo.windDirRad) * windSpeedMps,
+      y: 0,
+      z: Math.sin(atmo.windDirRad) * windSpeedMps,
+    };
+    const plantedSite =
+      this.matchConfig.mode === 'SEARCH' && this.searchMode?.bombPlantedSite
+        ? this.searchMode.sites.find((s) => s.id === this.searchMode?.bombPlantedSite) ?? null
+        : null;
+    this.worldProps.tick(
+      dt,
+      this.activeMapEvent,
+      plantedSite ? { x: plantedSite.x, y: plantedSite.y, z: plantedSite.z } : null,
+      this.searchMode?.bombTimerSec ?? 0,
+      {
+        onBarrelExplode: (pos) => {
+          this.sound.playExplosion(1.0, pos);
+          this.particles.spawnExplosion(pos, 5.2, true);
+          this.particles.spawnSmokeCloud(pos, 8);
+          for (const a of this.actors) {
+            if (!a.alive) continue;
+            const d = Math.hypot(a.pos.x - pos.x, a.pos.z - pos.z);
+            if (d < 6.4) {
+              this.applyDamage(a, Math.round(130 * (1 - d / 6.4)), this.player, 'FUEL', false, false, false, false);
+            }
+          }
+          if (this.player && Math.hypot(this.player.pos.x - pos.x, this.player.pos.z - pos.z) < 7.5) {
+            this.sound.playBlastTinnitus(0.75);
+          }
+        },
+        onBarrelPuncture: () => {
+          this.sound.playBarrelHiss();
+        },
+        onEmpBurst: (pos) => {
+          this.sound.playJunctionArcBuzz();
+          this.particles.spawnImpact(pos, { x: 0, y: 1, z: 0 }, 'spark', 14, false);
+        },
+        onDoorToggle: (_pos, opening) => {
+          this.sound.playBlastDoorSlide(opening);
+        },
+        onC4Beep: (_pos, urgency) => {
+          this.sound.playC4Beep(urgency);
+        },
+        onEventCue: (kind) => {
+          if (kind === 'train_horn') this.sound.playTrainHornDoppler();
+          else if (kind === 'crane_klaxon') this.sound.playCraneKlaxon();
+          else if (kind === 'emp_wave') this.sound.playJunctionArcBuzz();
+        },
+        onOilPoolDamage: (pos, radius, dps, poolDt) => {
+          for (const a of this.actors) {
+            if (!a.alive) continue;
+            if (Math.hypot(a.pos.x - pos.x, a.pos.z - pos.z) <= radius) {
+              this.applyDamage(a, Math.max(1, Math.round(dps * poolDt)), null, 'FIRE', false, false, false, false);
+            }
+          }
+        },
+      }
+    );
+    const localEmp = this.worldProps.getLocalEmpIntensity();
+    if (localEmp > 0) {
+      this.minimapStaticNoise = Math.max(this.minimapStaticNoise, localEmp);
+    }
+
+    // Step physical 60 Hz pooled projectiles (> 12m hybrid ballistics)
+    const flightTargets = this.actors.map((a) => ({
+      id: a.id,
+      faction: a.faction,
+      alive: a.alive,
+      pos: a.pos,
+      height: getStanceHeight(a.stance),
+      radius: a.isInfected && a.infectedType === 'brute' ? 0.56 : 0.44,
+    }));
+    this.ballisticsSystem.step(
+      dt,
+      this.activeWindVec,
+      this.colliders,
+      flightTargets,
+      { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+      {
+        onActorHit: (meta, actorId, point, dir, distance, zone, wallbang) => {
+          const victim = this.actors.find((a) => a.id === actorId);
+          const shooter = this.actors.find((a) => a.id === meta.shooterId) ?? null;
+          if (!victim || !victim.alive) return;
+          const baseDmg = Math.max(8, meta.proj.damage * (distance > 35 ? 0.88 : 1.0));
+          const killed = this.applyDamage(
+            victim,
+            Math.round(baseDmg),
+            shooter,
+            meta.weaponCode,
+            zone === 'head',
+            wallbang,
+            false,
+            false
+          );
+          if (meta.emitTracer) this.particles.spawnTracer(meta.muzzlePos, point, !meta.shooterIsPlayer);
+          this.particles.spawnImpact(point, { x: -dir.x, y: 0.28, z: -dir.z }, victim.armor > 0 && zone !== 'head' ? 'armor' : 'blood', zone === 'head' ? 7 : 5);
+          const shotEvt: KillcamShotEvent = {
+            t: this.matchElapsed,
+            ox: meta.muzzlePos.x,
+            oy: meta.muzzlePos.y,
+            oz: meta.muzzlePos.z,
+            tx: point.x,
+            ty: point.y,
+            tz: point.z,
+            shooterId: meta.shooterId,
+            hitZone: zone,
+            killed,
+          };
+          this.killcamBuffer.recordShot(shotEvt);
+          if (this.recentReplayShots.length < 24) this.recentReplayShots.push(shotEvt);
+        },
+        onWorldImpact: (meta, point, normal, aabb, outcome, exitSpall) => {
+          if (aabb.destructibleId) {
+            if (aabb.destructibleId.startsWith('fuel_barrel_') || aabb.destructibleId.startsWith('junction_box_')) {
+              this.worldProps.tryDamageById(aabb.destructibleId, meta.proj.damage, normal, {
+                onBarrelExplode: (pos) => {
+                  this.sound.playExplosion(1.0, pos);
+                  this.particles.spawnExplosion(pos, 5.2, true);
+                  this.particles.spawnSmokeCloud(pos, 8);
+                },
+                onBarrelPuncture: () => this.sound.playBarrelHiss(),
+                onEmpBurst: () => this.sound.playJunctionArcBuzz(),
+              });
+            } else {
+              const dest = this.destructibles.find((d) => d.id === aabb.destructibleId && !d.broken);
+              if (dest) this.damageDestructible(dest, meta.proj.damage);
+            }
+          }
+          if (outcome === 'ricochet') {
+            this.sound.playRicochetPing();
+            this.particles.spawnImpact(point, normal, 'spark', 7);
+          } else if (outcome === 'penetrate' && exitSpall) {
+            this.particles.spawnImpact(point, { x: -normal.x, y: -normal.y, z: -normal.z }, 'concrete', 5);
+          } else {
+            const mat = aabb.material;
+            this.particles.spawnImpact(
+              point,
+              normal,
+              mat === 'glass' ? 'glass' : mat === 'wood' ? 'wood' : mat === 'metal' || mat === 'armored_steel' ? 'spark' : 'concrete',
+              4
+            );
+          }
+          if (meta.emitTracer) this.particles.spawnTracer(meta.muzzlePos, point, !meta.shooterIsPlayer);
+        },
+        onSupersonicPass: (point, dist) => {
+          this.suppressionLevel = addNearMissSuppression(this.suppressionLevel, dist, 34);
+          this.sound.playBulletWhiz(1 - dist / 3.6, point);
+          this.sound.playSupersonicCrack(Math.max(-1, Math.min(1, (point.x - this.camera.position.x) * 0.5)));
+        },
+      }
+    );
+
     // Scorestreaks ticking
     if (this.reconDroneSec > 0) {
       this.reconDroneSec = Math.max(0, this.reconDroneSec - dt);
@@ -1955,11 +2158,18 @@ export class GameEngine {
           isInfected: a.isInfected,
         });
       }
+      if (this.searchMode) {
+        const isBuy = this.searchMode.phase === 'buy';
+        if (isBuy && !this.wasSearchBuyPhase && this.pointerLocked) {
+          this.exitPointerLockSafe();
+        }
+        this.wasSearchBuyPhase = isBuy;
+      }
       this.killcamBuffer.pushFrame(this.matchElapsed, snaps);
       this.replayRecorder.maybeRecordFrame(1 / 30, {
         t: this.matchElapsed,
         entities: snaps,
-        shots: [],
+        shots: this.recentReplayShots.splice(0, 8),
       });
     }
 
@@ -2199,8 +2409,9 @@ export class GameEngine {
       }
     }
 
-    // Smooth ADS progress
-    const adsRate = 1000 / stats.adsTimeMs;
+    // Smooth ADS progress scaled by physical weapon ergonomics (weightKg)
+    const ergo = computeWeaponErgonomics(stats);
+    const adsRate = (1000 / stats.adsTimeMs) * ergo.adsSpeedMult;
     const targetAds = isAdsWanted && !wantsSprint ? 1 : 0;
     this.adsProgress = THREE.MathUtils.damp(this.adsProgress, targetAds, adsRate * 2.2, dt);
 
@@ -2546,12 +2757,23 @@ export class GameEngine {
     const stats = this.getPlayerWeaponStats();
     const def = WEAPONS[p.weaponId];
 
-    if (p.ammo <= 0) {
+    if (p.ammo <= 0 && !this.chamberRound) {
       this.startReload();
       return;
     }
 
-    p.ammo--;
+    const ammoRes = consumeShotAmmo({
+      magAmmo: p.ammo,
+      chamberRound: this.chamberRound,
+      reserveAmmo: p.reserveAmmo,
+      magSize: stats.magSize,
+    });
+    if (!ammoRes.ok) {
+      this.startReload();
+      return;
+    }
+    p.ammo = ammoRes.next.magAmmo;
+    this.chamberRound = ammoRes.next.chamberRound;
     if (this.activeSlot === 'primary') this.primaryAmmo = p.ammo;
     else this.secondaryAmmo = p.ammo;
 
@@ -2621,7 +2843,7 @@ export class GameEngine {
       if (this.viewmodel.weaponRig.ejectPoint) {
         this.viewmodel.weaponRig.ejectPoint.getWorldPosition(_vecB);
         _vecC.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
-        this.particles.spawnCasing({ x: _vecB.x, y: _vecB.y, z: _vecB.z }, { x: _vecC.x, y: _vecC.y, z: _vecC.z });
+        this.particles.spawnCasing({ x: _vecB.x, y: _vecB.y, z: _vecB.z }, { x: _vecC.x, y: _vecC.y, z: _vecC.z }, def.weaponClass);
         this.sound.playCasingClink(this.lastCasingGround, 0.36 + Math.random() * 0.14);
       }
     }
@@ -2674,21 +2896,57 @@ export class GameEngine {
     let wallbangApplied = false;
     let damagedDestructible = false;
     if (worldHit?.aabb.destructibleId) {
-      const dest = this.destructibles.find((d) => d.id === worldHit.aabb.destructibleId && !d.broken);
-      if (dest) {
+      const did = worldHit.aabb.destructibleId;
+      if (did.startsWith('fuel_barrel_') || did.startsWith('junction_box_')) {
         damagedDestructible = true;
-        if (dest.kind === 'glass') {
-          this.particles.spawnImpact(worldHit.point, worldHit.normal, 'glass', 5);
-        }
-        this.damageDestructible(dest, stats.damage * (def.weaponClass === 'LMG' ? 1.4 : 1.0));
-        if (worldHit.aabb.penetrable && stats.penetrationPower > 0.35) {
-          wallbangApplied = true;
-          endDist = maxDist;
+        this.worldProps.tryDamageById(did, stats.damage, worldHit.normal, {
+          onBarrelExplode: (pos) => {
+            this.sound.playExplosion(1.0, pos);
+            this.particles.spawnExplosion(pos, 5.2, true);
+            this.particles.spawnSmokeCloud(pos, 8);
+          },
+          onBarrelPuncture: () => this.sound.playBarrelHiss(),
+          onEmpBurst: () => this.sound.playJunctionArcBuzz(),
+        });
+      } else {
+        const dest = this.destructibles.find((d) => d.id === did && !d.broken);
+        if (dest) {
+          damagedDestructible = true;
+          if (dest.kind === 'glass') {
+            this.particles.spawnImpact(worldHit.point, worldHit.normal, 'glass', 5);
+          }
+          this.damageDestructible(dest, stats.damage * (def.weaponClass === 'LMG' ? 1.4 : 1.0));
+          if (worldHit.aabb.penetrable && stats.penetrationPower > 0.35) {
+            wallbangApplied = true;
+            endDist = maxDist;
+          }
         }
       }
     } else if (worldHit?.aabb.penetrable && stats.penetrationPower > 0.5) {
       wallbangApplied = true;
       endDist = maxDist;
+    }
+
+    // Hybrid Ballistics: beyond 12m (outside Range drills), spawn real 60 Hz physical projectile
+    if (this.matchConfig.mode !== 'RANGE' && estDist > INSTANT_RAYCAST_RANGE_M) {
+      this.ballisticsSystem.spawnProjectile({
+        shooterId: shooter.id,
+        shooterFaction: shooter.faction,
+        shooterIsPlayer: shooter.isPlayer,
+        weaponClass: def.weaponClass,
+        weaponCode: def.code,
+        origin,
+        muzzlePos,
+        dir: shotDir,
+        speedMps: stats.bulletVelocity,
+        damage: stats.damage,
+        penetrationPower: stats.penetrationPower,
+        wallbangMultiplier: stats.wallbangMultiplier,
+        maxRange: maxDist,
+        emitTracer,
+        alreadyWallbanged: wallbangApplied,
+      });
+      return;
     }
 
     // Firing Range targets & drill targets
@@ -2874,7 +3132,7 @@ export class GameEngine {
         mat === 'metal' ? 6 : 4
       );
     }
-    this.killcamBuffer.recordShot({
+    const finalShotEvt: KillcamShotEvent = {
       t: this.matchElapsed,
       ox: muzzlePos.x,
       oy: muzzlePos.y,
@@ -2883,7 +3141,9 @@ export class GameEngine {
       ty: endPos.y,
       tz: endPos.z,
       shooterId: shooter.id,
-    });
+    };
+    this.killcamBuffer.recordShot(finalShotEvt);
+    if (this.recentReplayShots.length < 24) this.recentReplayShots.push(finalShotEvt);
   }
 
   private rayVsCylinder(
@@ -2915,7 +3175,22 @@ export class GameEngine {
 
   private damageDestructible(dest: DestructibleState, dmg: number): void {
     if (dest.broken) return;
+    const prevStage = computeGlassCrackStage(dest.hp, dest.maxHp);
     dest.hp -= dmg;
+    const nextStage = computeGlassCrackStage(dest.hp, dest.maxHp);
+    if (dest.kind === 'glass' && nextStage > prevStage && nextStage < 3) {
+      this.sound.playGlassCreak();
+      const crackTex = this.textures.getGlassCrackTexture(nextStage);
+      dest.mesh.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
+          if (m && 'map' in m && !m.userData?.shared) {
+            m.map = crackTex;
+            m.needsUpdate = true;
+          }
+        }
+      });
+    }
     if (dest.hp <= 0) {
       dest.broken = true;
       dest.aabb.active = false;
@@ -2955,9 +3230,38 @@ export class GameEngine {
     isStreak: boolean
   ): boolean {
     if (!victim.alive) return false;
-    victim.hp -= amount;
+    let hpLoss = amount;
+    if (!isMelee && victim.armor > 0) {
+      const prevArmor = victim.armor;
+      const resolved = resolveShotDamage({
+        baseDamage: amount,
+        distanceM: 0,
+        dropStartM: 100,
+        dropEndM: 200,
+        minDamageRatio: 1,
+        hitZone: isHeadshot ? 'head' : 'upper_torso',
+        headshotMult: 1,
+        upperTorsoMult: 1,
+        lowerTorsoMult: 1,
+        limbMult: 1,
+        armorMultiplier: 1.0,
+        targetArmor: victim.armor,
+      });
+      victim.armor = Math.max(0, victim.armor - resolved.armorDamage);
+      hpLoss = resolved.hpDamage;
+      if (victim.isPlayer || attacker?.isPlayer) {
+        this.sound.playArmorCrack(prevArmor > 0 && victim.armor <= 0);
+      }
+    }
+    victim.hp -= hpLoss;
     victim.lastHitTime = this.matchElapsed;
-    if (attacker) victim.lastAttackerId = attacker.id;
+    if (attacker) {
+      victim.lastAttackerId = attacker.id;
+      const log = this.damageLogs.get(victim.id) ?? [];
+      log.push({ attackerId: attacker.id, damage: hpLoss, timestamp: this.matchElapsed });
+      if (log.length > 16) log.shift();
+      this.damageLogs.set(victim.id, log);
+    }
     victim.hitFlinch = Math.min(1, isHeadshot ? 1.0 : 0.65);
     if (victim.rig) victim.rig.hitFlashTimer = 0.08;
 
@@ -2995,8 +3299,32 @@ export class GameEngine {
     victim.deaths++;
     victim.streak = 0;
     victim.streakPoints = 0;
-    victim.koTimer = 0.45;
+    victim.koTimer = 1.6;
     victim.respawnTimer = 3.6;
+
+    // Create impulse-driven articulated ragdoll state oriented by killing shot
+    if (!victim.isPlayer && victim.rig) {
+      const impDir: Vec3 = attacker
+        ? { x: victim.pos.x - attacker.pos.x, y: 0.25, z: victim.pos.z - attacker.pos.z }
+        : { x: 0, y: 0.4, z: 1 };
+      this.ragdolls.set(victim.id, createRagdollState(victim.pos, impDir, isMelee ? 6.4 : 5.0, isHeadshot));
+    }
+
+    // Attribute kill assists (+50 ASSIST)
+    const vLog = this.damageLogs.get(victim.id);
+    if (vLog && attacker) {
+      const assisters = attributeKillAssists(vLog, attacker.id, this.matchElapsed, 8.0, 20);
+      for (const aId of assisters) {
+        const ally = this.actors.find((a) => a.id === aId);
+        if (!ally) continue;
+        ally.assists++;
+        ally.score += 50;
+        if (ally.isPlayer) {
+          this.pushPopup('ASSIST', 50, 'cyan');
+        }
+      }
+      this.damageLogs.delete(victim.id);
+    }
 
     if (victim.isPlayer) {
       this.streaksReady = { recon_drone: false, auto_turret: false, orbital_strike: false };
@@ -4196,27 +4524,68 @@ export class GameEngine {
       fv.beamMat.color.setHex(hex);
     }
 
+    // Drive live 3D barrel-tip emissive glow from barrelGlow
+    if (this.viewmodel?.weaponRig?.barrelGlowMat) {
+      const gMat = this.viewmodel.weaponRig.barrelGlowMat;
+      if (this.barrelGlow > 0.02) {
+        computeBarrelGlowColor(this.barrelGlow, this.barrelGlowColor);
+        gMat.emissive.copy(this.barrelGlowColor);
+        gMat.emissiveIntensity = this.barrelGlow * 2.2;
+      } else {
+        gMat.emissiveIntensity = 0;
+      }
+    }
+
     if (this.phase === 'live') {
       for (const a of this.actors) {
         if (a.isPlayer || !a.rig) continue;
         if (!a.alive) {
           a.rig.root.visible = a.koTimer > 0;
-          a.rig.root.rotation.x = THREE.MathUtils.lerp(a.rig.root.rotation.x, -Math.PI * 0.45, dt * 10);
+          const rag = this.ragdolls.get(a.id);
+          if (rag) {
+            const flY = sampleFloorHeight(
+              rag.pos.x,
+              rag.pos.z,
+              rag.pos.y + 0.5,
+              this.colliders,
+              this.currentMapDef.hasWaterPit ? this.currentMapDef.waterPitBounds : undefined
+            );
+            stepRagdollState(rag, flY, dt);
+            a.rig.root.position.set(rag.pos.x, rag.pos.y, rag.pos.z);
+            a.rig.root.rotation.x = rag.rotX;
+            a.rig.root.rotation.z = rag.rotZ;
+          } else {
+            a.rig.root.rotation.x = THREE.MathUtils.lerp(a.rig.root.rotation.x, -Math.PI * 0.45, dt * 10);
+          }
           continue;
         }
+        this.ragdolls.delete(a.id);
         a.rig.root.visible = true;
         a.rig.root.rotation.x = 0;
-        a.rig.root.position.set(a.pos.x, a.pos.y, a.pos.z);
+        a.rig.root.rotation.z = 0;
+        const groundY = sampleFloorHeight(
+          a.pos.x,
+          a.pos.z,
+          a.pos.y + 0.6,
+          this.colliders,
+          this.currentMapDef.hasWaterPit ? this.currentMapDef.waterPitBounds : undefined
+        );
+        const footOff = computeFootGroundOffset(a.pos.y, groundY, 0.35);
+        a.rig.root.position.set(a.pos.x, a.pos.y + footOff, a.pos.z);
         a.rig.root.rotation.y = a.yaw;
         const swing = 0.55;
-        a.rig.leftLeg.rotation.x = Math.sin(a.gaitPhase) * swing;
-        a.rig.rightLeg.rotation.x = -Math.sin(a.gaitPhase) * swing;
+        const ikL = solveTwoBoneIK(0.76 + Math.sin(a.gaitPhase) * 0.14, 0.44, 0.44, 1);
+        const ikR = solveTwoBoneIK(0.76 - Math.sin(a.gaitPhase) * 0.14, 0.44, 0.44, 1);
+        a.rig.leftLeg.rotation.x = Math.sin(a.gaitPhase) * swing + ikL.hipAngleX * 0.18;
+        a.rig.rightLeg.rotation.x = -Math.sin(a.gaitPhase) * swing + ikR.hipAngleX * 0.18;
         a.rig.hips.position.y = a.stance === 'crouch' ? 0.62 : 0.9;
         a.hitFlinch = Math.max(0, a.hitFlinch - dt * 6.5);
         const peekLean = a.targetId ? a.strafeDir * 0.14 : 0;
-        a.rig.torso.rotation.z = THREE.MathUtils.lerp(a.rig.torso.rotation.z, peekLean, dt * 8);
-        a.rig.torso.rotation.x = -a.hitFlinch * 0.24;
-        a.rig.head.rotation.x = -a.hitFlinch * 0.34;
+        const aimOff = computeUpperBodyAimOffset(a.pitch, peekLean);
+        a.rig.torso.rotation.z = THREE.MathUtils.lerp(a.rig.torso.rotation.z, aimOff.spineYaw, dt * 8);
+        a.rig.torso.rotation.x = aimOff.spinePitch - a.hitFlinch * 0.24;
+        a.rig.head.rotation.x = aimOff.headPitch - a.hitFlinch * 0.34;
+        a.rig.head.rotation.y = aimOff.headYaw;
         if (a.rig.hitFlashTimer > 0) {
           a.rig.hitFlashTimer -= dt;
           a.rig.armorMat.emissive.setHex(0xffffff);
@@ -4232,9 +4601,20 @@ export class GameEngine {
     const p = this.player;
     if (!p || !p.alive || p.reloading) return;
     const stats = this.getPlayerWeaponStats();
-    if (p.ammo >= stats.magSize || p.reserveAmmo <= 0) return;
+    const spec = beginTacticalReload(
+      {
+        magAmmo: p.ammo,
+        chamberRound: this.chamberRound,
+        reserveAmmo: p.reserveAmmo,
+        magSize: stats.magSize,
+      },
+      stats.reloadTimeSec
+    );
+    if (!spec) return;
     p.reloading = true;
-    p.reloadTimer = stats.reloadTimeSec;
+    p.reloadTimer = spec.durationSec;
+    this.activeReloadDurationSec = spec.durationSec;
+    this.activeReloadIsEmpty = spec.isEmptyReload;
     this.lastReloadStage = 'out';
     this.sound.playWeaponReloadStage(WEAPONS[p.weaponId].weaponClass, 'out');
   }
@@ -4243,10 +4623,18 @@ export class GameEngine {
     const p = this.player;
     if (!p) return;
     const stats = this.getPlayerWeaponStats();
-    const need = stats.magSize - p.ammo;
-    const take = Math.min(need, p.reserveAmmo);
-    p.ammo += take;
-    p.reserveAmmo -= take;
+    const next = finishTacticalReload(
+      {
+        magAmmo: p.ammo,
+        chamberRound: this.chamberRound,
+        reserveAmmo: p.reserveAmmo,
+        magSize: stats.magSize,
+      },
+      this.activeReloadIsEmpty
+    );
+    p.ammo = next.magAmmo;
+    p.reserveAmmo = next.reserveAmmo;
+    this.chamberRound = next.chamberRound;
     p.reloading = false;
     this.lastReloadStage = 'none';
     if (this.activeSlot === 'primary') {
@@ -4287,6 +4675,15 @@ export class GameEngine {
     this.sound.playReloadClick('bolt');
     const fwdX = -Math.sin(p.yaw);
     const fwdZ = -Math.cos(p.yaw);
+    // Allow melee-breaching nearby sliding blast doors
+    if (
+      this.worldProps.tryMeleeBreachDoor(p.pos, (_pos, opening) => {
+        this.sound.playBlastDoorSlide(opening);
+        this.pushPopup('DOOR BREACHED', 25, 'amber');
+      })
+    ) {
+      return;
+    }
     for (const a of this.actors) {
       if (!a.alive || a.faction === p.faction) continue;
       const dx = a.pos.x - p.pos.x;
@@ -4346,7 +4743,15 @@ export class GameEngine {
   }
 
   private tryInteractSurvival(): boolean {
-    if (this.matchConfig.mode !== 'SURVIVAL' || !this.player || !this.player.alive) return false;
+    if (!this.player || !this.player.alive) return false;
+    if (
+      this.worldProps.tryInteractDoor(this.player.pos, (_pos, opening) => {
+        this.sound.playBlastDoorSlide(opening);
+      })
+    ) {
+      return true;
+    }
+    if (this.matchConfig.mode !== 'SURVIVAL') return false;
     const prompt = this.getSurvivalInteractPrompt();
     if (!prompt) return false;
     const survival = this.modeController instanceof SurvivalMode ? this.modeController : null;
@@ -4420,8 +4825,24 @@ export class GameEngine {
   }
 
   private getSurvivalInteractPrompt(): GameHUDState['interactPrompt'] {
-    if (this.matchConfig.mode !== 'SURVIVAL' || !this.player || !this.player.alive) return null;
+    if (!this.player || !this.player.alive) return null;
     const p = this.player;
+    const doorPrompt = this.worldProps.getNearbyDoorPrompt(p.pos);
+    if (doorPrompt) {
+      return { label: doorPrompt.label, affordable: true };
+    }
+    if (this.matchConfig.mode === 'SEARCH' && this.searchMode) {
+      if (this.searchMode.phase === 'live' && p.faction === this.searchMode.attackingFaction) {
+        const site = this.searchMode.findNearbySite(p.pos);
+        if (site) return { label: `[HOLD T] PLANT CHARGE · SITE ${site.id}`, affordable: true };
+      } else if (this.searchMode.phase === 'planted' && p.faction !== this.searchMode.attackingFaction) {
+        const site = this.searchMode.findNearbySite(p.pos);
+        if (site && site.id === this.searchMode.bombPlantedSite) {
+          return { label: `[HOLD T] DEFUSE CHARGE · SITE ${site.id}`, affordable: true };
+        }
+      }
+    }
+    if (this.matchConfig.mode !== 'SURVIVAL') return null;
     for (const t of this.turrets) {
       if (t.hp < 100 && Math.hypot(p.pos.x - t.pos.x, p.pos.z - t.pos.z) < 3.2) {
         return {
@@ -5016,7 +5437,7 @@ export class GameEngine {
       magSize: stats.magSize,
       reserveAmmo: p.reserveAmmo,
       reloading: p.reloading,
-      reloadProgress: p.reloading ? 1 - Math.max(0, p.reloadTimer / stats.reloadTimeSec) : 0,
+      reloadProgress: p.reloading ? 1 - Math.max(0, p.reloadTimer / Math.max(0.2, this.activeReloadDurationSec)) : 0,
       grenades: this.grenadesLeft,
       grenadeCooking: this.grenadeCookTimer >= 0 ? Math.min(1, this.grenadeCookTimer / 2.8) : 0,
       tacticalCount: this.tacticalLeft,
@@ -5112,7 +5533,7 @@ export class GameEngine {
               bombTimerSec: this.searchMode.bombTimerSec,
               buyCredits: this.searchMode.buyCredits,
               defuseKitOwned: this.searchMode.defuseKitOwned,
-              plantProgress: this.searchMode.plantProgress,
+              plantProgress: Math.max(this.searchMode.plantProgress, this.searchMode.defuseProgress),
             }
           : null,
       gunGameState:

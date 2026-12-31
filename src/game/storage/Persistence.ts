@@ -17,10 +17,13 @@ import {
   ColorblindMode,
   CrosshairSettings,
   CrosshairStyle,
+  DailyContractProgress,
+  GameMode,
   LoadoutSlot,
   MapCareerStats,
   MapId,
   MatchSummaryData,
+  ModeCareerStats,
   PerkId,
   RangeBestScore,
   ReplaySummaryMeta,
@@ -33,7 +36,7 @@ import {
   WeaponId,
 } from '../types';
 
-export const PROFILE_SCHEMA_VERSION = 5;
+export const PROFILE_SCHEMA_VERSION = 6;
 // Intentionally retains v1 storage key so existing browser saves migrate automatically without data loss.
 export const STORAGE_KEY = 'meridian_static_line_profile_v1';
 
@@ -100,6 +103,44 @@ export function createDefaultChallenges(): ChallengeProgress[] {
   ];
 }
 
+export function getTodayUtcIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Generates 3 deterministic daily tactical contracts seeded by the UTC date string.
+ */
+export function createDailyContracts(dateUtc = getTodayUtcIso()): DailyContractProgress[] {
+  let seed = 0;
+  for (let i = 0; i < dateUtc.length; i++) {
+    seed = (seed * 31 + dateUtc.charCodeAt(i)) >>> 0;
+  }
+  const pool: Array<Omit<DailyContractProgress, 'dateUtc' | 'progress' | 'completed'>> = [
+    { id: 'dc_kills_12', label: 'Eliminate 12 Hostiles', metric: 'kills', goal: 12, xpReward: 400 },
+    { id: 'dc_hs_4', label: 'Land 4 Headshot Kills', metric: 'headshots', goal: 4, xpReward: 450 },
+    { id: 'dc_wins_1', label: 'Win 1 Combat Match', metric: 'wins', goal: 1, xpReward: 500 },
+    { id: 'dc_match_2', label: 'Complete 2 Operations', metric: 'matches', goal: 2, xpReward: 350 },
+    { id: 'dc_kills_20', label: 'Eliminate 20 Hostiles', metric: 'kills', goal: 20, xpReward: 600 },
+    { id: 'dc_hs_6', label: 'Land 6 Headshot Kills', metric: 'headshots', goal: 6, xpReward: 650 },
+  ];
+  const picks: DailyContractProgress[] = [];
+  const used = new Set<number>();
+  let s = seed || 17;
+  while (picks.length < 3) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const idx = s % pool.length;
+    if (used.has(idx)) continue;
+    used.add(idx);
+    const tpl = pool[idx];
+    picks.push({ ...tpl, dateUtc, progress: 0, completed: false });
+  }
+  return picks;
+}
+
+export function computeMasteryStars(kills: number): number {
+  return Math.min(5, Math.floor(Math.max(0, kills) / 25));
+}
+
 function clampNum(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, value));
@@ -133,7 +174,10 @@ export function createDefaultCareer() {
     highestWave: 0,
     weaponKills: {} as Partial<Record<WeaponId, number>>,
     weaponStats: {} as Partial<Record<WeaponId, WeaponCareerStats>>,
+    weaponMasteryStars: {} as Partial<Record<WeaponId, number>>,
     mapStats: {} as Partial<Record<MapId, MapCareerStats>>,
+    modeStats: {} as Partial<Record<GameMode, ModeCareerStats>>,
+    dailyContracts: createDailyContracts(),
     medals: [] as string[],
     rangeBestScores: [] as RangeBestScore[],
     survivalHighScores: [] as SurvivalHighScore[],
@@ -382,7 +426,7 @@ function sanitizeSavedReplays(raw: unknown): ReplaySummaryMeta[] {
 }
 
 /**
- * Validates, clamps, and migrates any raw parsed JSON profile (v1/v2/v3/v4 -> v5)
+ * Validates, clamps, and migrates any raw parsed JSON profile (v1-v5 -> v6)
  * into a safe SavedProfile. Pure function suitable for deterministic unit tests.
  */
 export function validateAndMigrateProfile(raw: unknown): SavedProfile {
@@ -532,7 +576,53 @@ export function validateAndMigrateProfile(raw: unknown): SavedProfile {
       highestWave,
       weaponKills,
       weaponStats: sanitizeWeaponStats(rawCareer.weaponStats),
+      weaponMasteryStars: (() => {
+        const stars: Partial<Record<WeaponId, number>> = {};
+        for (const [k, v] of Object.entries(weaponKills)) {
+          stars[k as WeaponId] = computeMasteryStars(v ?? 0);
+        }
+        return stars;
+      })(),
       mapStats: sanitizeMapStats(rawCareer.mapStats),
+      modeStats: (() => {
+        const out: Partial<Record<GameMode, ModeCareerStats>> = {};
+        if (rawCareer.modeStats && typeof rawCareer.modeStats === 'object') {
+          for (const [k, v] of Object.entries(rawCareer.modeStats as Record<string, unknown>)) {
+            if (!VALID_MODES.has(k) || !v || typeof v !== 'object') continue;
+            const o = v as Record<string, unknown>;
+            out[k as GameMode] = {
+              matches: nonNegInt(o.matches, 0),
+              wins: nonNegInt(o.wins, 0),
+              kills: nonNegInt(o.kills, 0),
+            };
+          }
+        }
+        return out;
+      })(),
+      dailyContracts: (() => {
+        const today = getTodayUtcIso();
+        const fresh = createDailyContracts(today);
+        if (!Array.isArray(rawCareer.dailyContracts)) return fresh;
+        const matched = rawCareer.dailyContracts.filter(
+          (item): item is DailyContractProgress =>
+            Boolean(item && typeof item === 'object' && (item as DailyContractProgress).dateUtc === today)
+        );
+        if (matched.length !== 3) return fresh;
+        return matched.map((c) => {
+          const goal = Math.max(1, nonNegInt(c.goal, 1));
+          const progress = Math.min(goal, nonNegInt(c.progress, 0));
+          return {
+            id: typeof c.id === 'string' ? c.id : 'dc_custom',
+            dateUtc: today,
+            label: typeof c.label === 'string' ? c.label : 'Tactical Contract',
+            metric: c.metric === 'headshots' || c.metric === 'wins' || c.metric === 'matches' ? c.metric : 'kills',
+            progress,
+            goal,
+            xpReward: nonNegInt(c.xpReward, 300),
+            completed: Boolean(c.completed) || progress >= goal,
+          };
+        });
+      })(),
       medals: Array.isArray(rawCareer.medals)
         ? rawCareer.medals.filter((m): m is string => typeof m === 'string').slice(0, 24)
         : [],
@@ -582,6 +672,7 @@ export interface ApplyMatchResult {
   profile: SavedProfile;
   newlyCompletedChallenges: ChallengeProgress[];
   challengeXpAwarded: number;
+  dailyXpAwarded: number;
 }
 
 export function applyMatchToProfile(
@@ -672,7 +763,6 @@ export function applyMatchToProfile(
   });
 
   const newXp = nonNegInt(profile.career.xp, 0) + safeXpEarned + challengeXpAwarded;
-  const newRank = computeRankFromXp(newXp);
 
   const updatedMapStats: Partial<Record<MapId, MapCareerStats>> = {
     ...(profile.career.mapStats ?? {}),
@@ -693,12 +783,55 @@ export function applyMatchToProfile(
   if (summary.mode === 'SEARCH' && summary.victory) medals.add('BREACH_ACE');
   if (summary.mode === 'GUNGAME' && summary.victory) medals.add('ESCALATION_MASTER');
 
+  const updatedModeStats: Partial<Record<GameMode, ModeCareerStats>> = {
+    ...(profile.career.modeStats ?? {}),
+  };
+  if (VALID_MODES.has(summary.mode)) {
+    const prevMode = updatedModeStats[summary.mode] ?? { matches: 0, wins: 0, kills: 0 };
+    updatedModeStats[summary.mode] = {
+      matches: prevMode.matches + 1,
+      wins: prevMode.wins + (summary.victory ? 1 : 0),
+      kills: prevMode.kills + safeKills,
+    };
+  }
+
+  const weaponMasteryStars: Partial<Record<WeaponId, number>> = {};
+  for (const [k, v] of Object.entries(updatedWeaponKills)) {
+    weaponMasteryStars[k as WeaponId] = computeMasteryStars(v ?? 0);
+  }
+
+  const today = getTodayUtcIso();
+  const baseContracts =
+    profile.career.dailyContracts &&
+    profile.career.dailyContracts.length === 3 &&
+    profile.career.dailyContracts[0]?.dateUtc === today
+      ? profile.career.dailyContracts
+      : createDailyContracts(today);
+  let dailyXpAwarded = 0;
+  const updatedDailyContracts = baseContracts.map((dc) => {
+    if (dc.completed) return dc;
+    const delta =
+      dc.metric === 'kills'
+        ? safeKills
+        : dc.metric === 'headshots'
+          ? safeHeadshots
+          : dc.metric === 'wins'
+            ? summary.victory
+              ? 1
+              : 0
+            : 1;
+    const nextProg = Math.min(dc.goal, dc.progress + delta);
+    const done = nextProg >= dc.goal;
+    if (done) dailyXpAwarded += dc.xpReward;
+    return { ...dc, progress: nextProg, completed: done };
+  });
+
   const updated: SavedProfile = {
     ...profile,
     schemaVersion: PROFILE_SCHEMA_VERSION,
     career: {
-      xp: newXp,
-      rank: newRank,
+      xp: newXp + dailyXpAwarded,
+      rank: computeRankFromXp(newXp + dailyXpAwarded),
       prestige: nonNegInt(profile.career.prestige, 0),
       totalKills,
       totalDeaths: nonNegInt(profile.career.totalDeaths, 0) + safeDeaths,
@@ -709,7 +842,10 @@ export function applyMatchToProfile(
       highestWave,
       weaponKills: updatedWeaponKills,
       weaponStats: updatedWeaponStats,
+      weaponMasteryStars,
       mapStats: updatedMapStats,
+      modeStats: updatedModeStats,
+      dailyContracts: updatedDailyContracts,
       medals: Array.from(medals).slice(0, 24),
       rangeBestScores: profile.career.rangeBestScores ?? [],
       survivalHighScores: survivalHighScores.slice(0, 5),
@@ -720,6 +856,7 @@ export function applyMatchToProfile(
     profile: updated,
     newlyCompletedChallenges,
     challengeXpAwarded,
+    dailyXpAwarded,
   };
 }
 

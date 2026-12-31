@@ -10,6 +10,7 @@ import {
   playRadioChatterBurst,
   playSupersonicBulletCrack,
 } from './RadioChatterSynth';
+import { TacticalEventAudio } from './TacticalEventAudio';
 
 /**
  * Spatial procedural Web Audio synthesizer with:
@@ -54,6 +55,7 @@ export class SoundEngine {
   private ambientDuckFactor = 1.0;
   private voiceEnabled = true;
   private voicePool = new VoicePoolLimiter(26);
+  private eventAudio = new TacticalEventAudio();
   private heartAccum = 0;
   private concussionTimer = 0;
   private listenerPos: Vec3 = { x: 0, y: 1.6, z: 0 };
@@ -1164,6 +1166,51 @@ export class SoundEngine {
     if (!this.ctx || !this.sfxGain) return;
     if (this.ctx.state !== 'running') return;
     playBlastTinnitusShelf(this.ctx, this.sfxGain, this.sfxVolume, intensity);
+  }
+
+  public playBarrelHiss(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    this.eventAudio.playBarrelHiss(this.ctx, this.sfxGain);
+  }
+
+  public playJunctionArcBuzz(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    this.eventAudio.playJunctionArcBuzz(this.ctx, this.sfxGain);
+  }
+
+  public playBlastDoorSlide(opening: boolean): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    this.eventAudio.playBlastDoorSlide(this.ctx, this.sfxGain, opening);
+  }
+
+  public playArmorCrack(shattered: boolean): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    this.eventAudio.playArmorCrack(this.ctx, this.sfxGain, shattered);
+  }
+
+  public playC4Beep(urgency: number): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    this.eventAudio.playC4Beep(this.ctx, this.sfxGain, urgency);
+  }
+
+  public playTrainHornDoppler(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    this.eventAudio.playTrainHornDoppler(this.ctx, this.sfxGain);
+  }
+
+  public playCraneKlaxon(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    this.eventAudio.playCraneKlaxon(this.ctx, this.sfxGain);
+  }
+
+  public playRicochetPing(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    this.eventAudio.playRicochetPing(this.ctx, this.sfxGain);
+  }
+
+  public playGlassCreak(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    this.eventAudio.playGlassCreak(this.ctx, this.sfxGain);
   }
 
   public dispose(): void {

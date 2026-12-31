@@ -4,7 +4,10 @@ import {
   PROFILE_SCHEMA_VERSION,
   applyMatchToProfile,
   applyPrestigeReset,
+  computeMasteryStars,
+  createDailyContracts,
   createDefaultProfile,
+  getTodayUtcIso,
   resetCareerProfile,
   saveProfile,
   upsertRangeBestScore,
@@ -164,10 +167,10 @@ test('applyMatchToProfile grants challenge xpReward once on false -> true and gu
     { ar41_vexor: 10.7, pistol_kestrel45: Number.NaN }
   );
 
-  // c_headshots (600) + c_elims (850) = 1450 bonus XP
+  // c_headshots (600) + c_elims (850) = 1450 bonus XP (+ any completed daily contracts)
   assert.equal(res1.challengeXpAwarded, 1450);
   assert.equal(res1.newlyCompletedChallenges.length, 2);
-  assert.equal(res1.profile.career.xp, 500 + 1450);
+  assert.equal(res1.profile.career.xp, 500 + 1450 + res1.dailyXpAwarded);
   assert.equal(res1.profile.career.totalDeaths, 0);
   assert.equal(res1.profile.career.longestKillstreak, 0);
   assert.equal(res1.profile.career.highestWave, 1);
@@ -317,7 +320,7 @@ test('validateAndMigrateProfile upgrades v4 to v5 with wear, reticle, mapStats, 
   };
 
   const migrated = validateAndMigrateProfile(v4);
-  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.schemaVersion, PROFILE_SCHEMA_VERSION);
   assert.equal(migrated.loadouts[0].weaponWear, 1);
   assert.equal(migrated.loadouts[0].reticleShape, 'chevron');
   assert.equal(migrated.loadouts[0].reticleColor, '#22d3ee');
@@ -353,3 +356,87 @@ test('validateAndMigrateProfile upgrades v4 to v5 with wear, reticle, mapStats, 
   assert.equal(prestiged.career.xp, 0);
   assert.equal(prestiged.loadouts[0].reticleShape, 'chevron');
 });
+
+test('createDailyContracts is deterministic per UTC date and computeMasteryStars caps at 5', () => {
+  const d1a = createDailyContracts('2026-12-31');
+  const d1b = createDailyContracts('2026-12-31');
+  const d2 = createDailyContracts('2027-01-01');
+  assert.equal(d1a.length, 3);
+  assert.deepEqual(d1a, d1b);
+  assert.notDeepEqual(
+    d1a.map((c) => c.id),
+    d2.map((c) => c.id)
+  );
+  assert.equal(new Set(d1a.map((c) => c.id)).size, 3);
+
+  assert.equal(computeMasteryStars(0), 0);
+  assert.equal(computeMasteryStars(24), 0);
+  assert.equal(computeMasteryStars(25), 1);
+  assert.equal(computeMasteryStars(75), 3);
+  assert.equal(computeMasteryStars(999), 5);
+});
+
+test('validateAndMigrateProfile upgrades v5 to v6 with modeStats, weaponMasteryStars, and stale daily contract refresh', () => {
+  const v5 = {
+    schemaVersion: 5,
+    callsign: 'WARDEN-V6',
+    career: {
+      weaponKills: { ar41_vexor: 52, sr_monolith8: 25 },
+      modeStats: {
+        TDM: { matches: 4, wins: 3, kills: 40 },
+        INVALID_MODE: { matches: 9, wins: 9, kills: 9 },
+      },
+      dailyContracts: [
+        { id: 'old_1', dateUtc: '1999-01-01', label: 'Old', metric: 'kills', progress: 5, goal: 10, xpReward: 300, completed: false },
+      ],
+    },
+  };
+
+  const migrated = validateAndMigrateProfile(v5);
+  assert.equal(migrated.schemaVersion, 6);
+  assert.equal(migrated.career.weaponMasteryStars?.ar41_vexor, 2);
+  assert.equal(migrated.career.weaponMasteryStars?.sr_monolith8, 1);
+  assert.equal(migrated.career.modeStats?.TDM?.wins, 3);
+  assert.equal((migrated.career.modeStats as Record<string, unknown>).INVALID_MODE, undefined);
+  assert.equal(migrated.career.dailyContracts?.length, 3);
+  assert.equal(migrated.career.dailyContracts?.[0]?.dateUtc, getTodayUtcIso());
+  assert.equal(migrated.career.dailyContracts?.[0]?.completed, false);
+
+  const afterMatch = applyMatchToProfile(
+    migrated,
+    {
+      victory: true,
+      mode: 'SEARCH',
+      mapId: 'drydock',
+      playerKills: 25,
+      playerDeaths: 2,
+      playerHeadshots: 8,
+      playerLongestStreak: 6,
+      waveReached: 0,
+      xpEarned: 600,
+    },
+    { ar41_vexor: 25 }
+  );
+  assert.equal(afterMatch.profile.career.modeStats?.SEARCH?.wins, 1);
+  assert.equal(afterMatch.profile.career.modeStats?.SEARCH?.kills, 25);
+  assert.equal(afterMatch.profile.career.weaponMasteryStars?.ar41_vexor, 3);
+  assert.ok(afterMatch.dailyXpAwarded > 0);
+  // Second match does not re-award already completed daily contracts
+  const second = applyMatchToProfile(
+    afterMatch.profile,
+    {
+      victory: true,
+      mode: 'SEARCH',
+      mapId: 'drydock',
+      playerKills: 25,
+      playerDeaths: 1,
+      playerHeadshots: 8,
+      playerLongestStreak: 5,
+      waveReached: 0,
+      xpEarned: 600,
+    },
+    {}
+  );
+  assert.equal(second.dailyXpAwarded, 0);
+});
+
